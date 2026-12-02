@@ -11,10 +11,49 @@ import { Check, Palette, Rocket, Users, ArrowRight } from "lucide-react"; // Men
 import Image from "next/image";
 import { AppearanceSwitchers } from "@/components/theme-switcher";
 import { SiteMobileNav } from "@/components/site-mobile-nav";
+import type { Metadata } from "next";
+import { SITE_DESCRIPTION, SITE_NAME, absoluteUrl, jsonLd } from "@/lib/seo";
+
+export const metadata: Metadata = {
+  title: { absolute: "DesignDesk — Aplikasi Helpdesk & Manajemen Desain untuk Tim Kreatif" },
+  description: SITE_DESCRIPTION,
+  alternates: { canonical: "/" },
+};
+
+const structuredData = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: SITE_NAME,
+    url: absoluteUrl("/"),
+    logo: absoluteUrl("/icons/icon-512.png"),
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE_NAME,
+    url: absoluteUrl("/"),
+    inLanguage: "id-ID",
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: SITE_NAME,
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Web",
+    description: SITE_DESCRIPTION,
+    url: absoluteUrl("/"),
+    offers: { "@type": "Offer", price: "0", priceCurrency: "IDR" },
+  },
+];
 
 export default function LandingPageV3() {
   return (
     <div className="flex min-h-screen w-full flex-col bg-background text-foreground">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: jsonLd(structuredData) }}
+      />
       {/* Header */}
       <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-lg">
         <div className="container mx-auto flex h-16 items-center justify-between px-4">
@@ -316,7 +355,7 @@ export default function LandingPageV3() {
               </p>
               <div className="mt-8">
                 <Button asChild size="lg" variant="secondary">
-                  <a href="/auth/signup">Coba Sekarang, Gratis!</a>
+                  <a href="/auth/sign-up">Coba Sekarang, Gratis!</a>
                 </Button>
               </div>
             </div>

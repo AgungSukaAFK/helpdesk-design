@@ -18,6 +18,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import type { Metadata } from "next";
+import { SITE_NAME, absoluteUrl, jsonLd } from "@/lib/seo";
 
 type DetailArticle = Pick<
   Article,
@@ -30,6 +31,8 @@ type DetailArticle = Pick<
   | "author"
   | "published_at"
   | "created_at"
+  | "updated_at"
+  | "status"
   | "views"
 >;
 
@@ -51,7 +54,7 @@ async function getArticle(slug: string): Promise<DetailArticle | null> {
   const { data } = await supabase
     .from("articles")
     .select(
-      "title, slug, excerpt, content, cover_image, tags, author, published_at, created_at, views"
+      "title, slug, excerpt, content, cover_image, tags, author, published_at, created_at, updated_at, status, views"
     )
     .eq("slug", slug)
     .maybeSingle();
@@ -65,19 +68,44 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const article = await getArticle(slug);
-  if (!article) return { title: "Artikel tidak ditemukan — DesignDesk" };
+  if (!article) {
+    return { title: "Artikel tidak ditemukan", robots: { index: false, follow: false } };
+  }
+  const description =
+    article.excerpt?.trim() || stripHtml(article.content).slice(0, 160) || undefined;
+  const image = article.cover_image ? articleImageUrl(article.cover_image) : undefined;
+  const path = `/artikel/${article.slug}`;
+  const published = article.published_at || article.created_at;
+  const authorIsId = !article.author || /^[0-9a-fA-F-]{36}$/.test(article.author);
   return {
-    title: `${article.title} — Artikel Desain`,
-    description: article.excerpt ?? undefined,
+    title: article.title,
+    description,
+    keywords: article.tags?.length ? article.tags : undefined,
+    alternates: { canonical: path },
+    // Draf/arsip tidak boleh muncul di mesin pencari.
+    robots: article.status === "published" ? undefined : { index: false, follow: false },
+    authors: authorIsId ? undefined : [{ name: article.author as string }],
     openGraph: {
-      title: article.title,
-      description: article.excerpt ?? undefined,
-      images: article.cover_image
-        ? [articleImageUrl(article.cover_image)]
-        : undefined,
       type: "article",
+      title: article.title,
+      description,
+      url: path,
+      images: image ? [{ url: image, alt: article.title }] : undefined,
+      publishedTime: published || undefined,
+      modifiedTime: article.updated_at || undefined,
+      tags: article.tags?.length ? article.tags : undefined,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: article.title,
+      description,
+      images: image ? [image] : undefined,
     },
   };
+}
+
+function stripHtml(html: string | null | undefined) {
+  return (html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function formatLongDate(dateStr: string | null | undefined): string {
@@ -179,8 +207,40 @@ export default async function ArtikelDetailPage({
   }
   const authorInitial = authorName.charAt(0).toUpperCase();
 
+  const articleLd = {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    headline: article.title,
+    description: article.excerpt || stripHtml(article.content).slice(0, 160),
+    image: cover ? [cover] : undefined,
+    datePublished: article.published_at || article.created_at,
+    dateModified: article.updated_at || article.published_at || article.created_at,
+    author: { "@type": "Person", name: authorName },
+    publisher: {
+      "@type": "Organization",
+      name: SITE_NAME,
+      logo: { "@type": "ImageObject", url: absoluteUrl("/icons/icon-512.png") },
+    },
+    mainEntityOfPage: absoluteUrl(`/artikel/${article.slug}`),
+    keywords: article.tags?.join(", ") || undefined,
+    inLanguage: "id-ID",
+  };
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Beranda", item: absoluteUrl("/") },
+      { "@type": "ListItem", position: 2, name: "Artikel", item: absoluteUrl("/artikel") },
+      { "@type": "ListItem", position: 3, name: article.title, item: absoluteUrl(`/artikel/${article.slug}`) },
+    ],
+  };
+
   return (
     <div className="flex min-h-screen w-full flex-col bg-background text-foreground">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: jsonLd([articleLd, breadcrumbLd]) }}
+      />
       {/* CSS Khusus Tipografi Konten Artikel & Print Styling */}
       <style>{`
         .artikel-article-body {

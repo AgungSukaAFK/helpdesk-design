@@ -93,6 +93,25 @@ import {
 } from "@/lib/program-kerja-seed";
 
 const LOCAL_STORAGE_KEY = "program_kerja_records_v1";
+const SORT_STORAGE_KEY = "program_kerja_sort_v1";
+type SortOption =
+  | "quartal_asc"
+  | "quartal_desc"
+  | "abjad_asc"
+  | "abjad_desc"
+  | "diubah_desc"
+  | "ditambah_desc"
+  | "ditambah_asc";
+const SORT_OPTIONS: { value: SortOption; label: string }[] = [
+  { value: "quartal_asc", label: "Quartal (1 → 4)" },
+  { value: "quartal_desc", label: "Quartal (4 → 1)" },
+  { value: "abjad_asc", label: "Abjad (A → Z)" },
+  { value: "abjad_desc", label: "Abjad (Z → A)" },
+  { value: "diubah_desc", label: "Terakhir diubah" },
+  { value: "ditambah_desc", label: "Terakhir ditambah" },
+  { value: "ditambah_asc", label: "Terlama ditambah" },
+];
+const isQuartalSort = (s: SortOption) => s === "quartal_asc" || s === "quartal_desc";
 
 export default function ProgramKerjaPage() {
   const supabase = createClient();
@@ -114,7 +133,13 @@ export default function ProgramKerjaPage() {
   const [quartalFilter, setQuartalFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [picFilter, setPicFilter] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<"quartal_asc" | "quartal_desc">("quartal_asc");
+  const [sortBy, setSortByState] = useState<SortOption>("quartal_asc");
+  const setSortBy = (v: SortOption) => {
+    setSortByState(v);
+    try {
+      localStorage.setItem(SORT_STORAGE_KEY, v);
+    } catch {}
+  };
   const [viewMode, setViewMode] = useState<"table" | "kanban">("table");
 
   // Add / Edit Modal state
@@ -228,6 +253,14 @@ export default function ProgramKerjaPage() {
 
   useEffect(() => {
     loadData();
+  }, []);
+
+  // Pulihkan pilihan sorting dari browser
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SORT_STORAGE_KEY) as SortOption | null;
+      if (saved && SORT_OPTIONS.some((o) => o.value === saved)) setSortByState(saved);
+    } catch {}
   }, []);
 
   // Save records to state and LocalStorage, with Supabase sync in background
@@ -367,6 +400,19 @@ export default function ProgramKerjaPage() {
 
     // Sort by quartal (1 → 4 or 4 → 1), stable with created_at as tiebreaker
     const quartalNumber = (quartal: string) => Number(normalizeQuartal(quartal).replace(/\D/g, "")) || 0;
+    const timeOf = (v?: string | null) => (v ? new Date(v).getTime() || 0 : 0);
+    const byName = (a: ProgramKerjaRecord, b: ProgramKerjaRecord) =>
+      String(a.program_kerja).localeCompare(String(b.program_kerja), "id", { sensitivity: "base", numeric: true });
+    if (sortBy === "abjad_asc") return filtered.sort(byName);
+    if (sortBy === "abjad_desc") return filtered.sort((a, b) => byName(b, a));
+    if (sortBy === "diubah_desc")
+      return filtered.sort(
+        (a, b) => timeOf(b.updated_at || b.created_at) - timeOf(a.updated_at || a.created_at) || byName(a, b),
+      );
+    if (sortBy === "ditambah_desc")
+      return filtered.sort((a, b) => timeOf(b.created_at) - timeOf(a.created_at) || byName(a, b));
+    if (sortBy === "ditambah_asc")
+      return filtered.sort((a, b) => timeOf(a.created_at) - timeOf(b.created_at) || byName(a, b));
     return filtered.sort((a, b) => {
       const diff = quartalNumber(a.quartal) - quartalNumber(b.quartal);
       const direction = sortBy === "quartal_asc" ? 1 : -1;
@@ -1398,15 +1444,18 @@ notify pgrst, 'reload schema';`;
           >
             <Select
               value={sortBy}
-              onValueChange={(v) => setSortBy(v as "quartal_asc" | "quartal_desc")}
+              onValueChange={(v) => setSortBy(v as SortOption)}
             >
-              <SelectTrigger className="w-[170px] h-9 text-xs" title="Urutkan berdasarkan quartal">
+              <SelectTrigger className="w-[170px] h-9 text-xs" title="Urutkan program kerja">
                 <ArrowUpDown className="size-3.5 text-muted-foreground shrink-0" />
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="quartal_asc">Quartal (1 → 4)</SelectItem>
-                <SelectItem value="quartal_desc">Quartal (4 → 1)</SelectItem>
+                {SORT_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </Mounted>
@@ -1504,9 +1553,13 @@ notify pgrst, 'reload schema';`;
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {Object.entries(groupedByQuartal)
+                {(isQuartalSort(sortBy)
+                  ? Object.entries(groupedByQuartal)
+                  : ([["", filteredRecords]] as [string, ProgramKerjaRecord[]][])
+                )
                   .filter(([, items]) => items.length > 0)
                   .sort((a, b) => {
+                    if (!isQuartalSort(sortBy)) return 0;
                     const ia = CANONICAL_QUARTALS.indexOf(
                       a[0] as (typeof CANONICAL_QUARTALS)[number],
                     );
@@ -1520,6 +1573,7 @@ notify pgrst, 'reload schema';`;
                     return (
                       <Fragment key={q}>
                         {/* Group Header per Quartal */}
+                        {q && (
                         <TableRow className="hover:bg-transparent">
                           <TableCell colSpan={12} className="bg-muted/60 px-4 py-0 border-y">
                             <div className="flex items-center justify-between gap-2 py-2.5">
@@ -1541,6 +1595,7 @@ notify pgrst, 'reload schema';`;
                             </div>
                           </TableCell>
                         </TableRow>
+                        )}
 
                         {items.map((item, index) => {
                   const qColor = getQuartalColor(item.quartal);

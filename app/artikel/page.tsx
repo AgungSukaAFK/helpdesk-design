@@ -7,12 +7,26 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Image from "next/image";
+import type { Metadata } from "next";
 import { Search, ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 
-export const metadata = {
-  title: "Artikel — DesignDesk",
-  description: "Tips, tutorial, dan kabar terbaru seputar desain dari DesignDesk.",
-};
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; tag?: string; page?: string }>;
+}): Promise<Metadata> {
+  const sp = await searchParams;
+  const isFiltered = Boolean(sp.q?.trim() || sp.tag?.trim() || (sp.page && sp.page !== "1"));
+  return {
+    title: "Artikel & Tips Desain",
+    description:
+      "Tips, tutorial, dan kabar terbaru seputar desain, workflow tim kreatif, dan manajemen permintaan desain dari DesignDesk.",
+    alternates: { canonical: "/artikel" },
+    // Hasil pencarian/filter/halaman lanjutan tidak perlu diindeks (hindari duplikat).
+    robots: isFiltered ? { index: false, follow: true } : undefined,
+    openGraph: { type: "website", title: "Artikel & Tips Desain | DesignDesk", url: "/artikel" },
+  };
+}
 
 const PAGE_SIZE = 9;
 
