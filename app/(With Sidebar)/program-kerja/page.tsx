@@ -605,12 +605,13 @@ export default function ProgramKerjaPage() {
 
     const moved = arrayMove(group, oldIndex, newIndex);
     const orderMap = new Map(moved.map((r, i) => [r.id, i]));
-    const changed = moved.filter((r, i) => r.sort_order !== i);
+    // Baris yang belum ada di DB cukup diurutkan lokal; sort_order-nya ikut terkirim saat "Simpan ke database"
+    const changed = moved.filter((r, i) => r.sort_order !== i && isDbId(r.id));
     const previous = records;
     // Hanya sort_order yang berubah; updated_at sengaja tidak disentuh
     await saveRecords(records.map((r) => (orderMap.has(r.id) ? { ...r, sort_order: orderMap.get(r.id)! } : r)));
 
-    if (!supabaseConnected) return;
+    if (!supabaseConnected || changed.length === 0) return;
     if (!hasSortColumn) {
       toast.warning("Urutan hanya tersimpan di browser ini. Jalankan migrasi 0037_program_kerja_sort_order.sql agar tersimpan ke database.", {
         id: "proker-sort-col",
