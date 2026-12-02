@@ -116,6 +116,30 @@ import {
 
 const LOCAL_STORAGE_KEY = "program_kerja_records_v1";
 const SORT_STORAGE_KEY = "program_kerja_sort_v1";
+const YEAR_STORAGE_KEY = "program_kerja_year_v1";
+const EXTRA_YEARS_STORAGE_KEY = "program_kerja_extra_years_v1";
+
+/** Baris yang dibuat di halaman ini tapi belum punya id dari database (gagal tersimpan). */
+const isUnsyncedId = (id: string) => /^(proker|import)-\d{13}-/.test(id);
+
+/** Kolom DB untuk insert / update (tanpa id & timestamp). */
+const toDbRow = (r: ProgramKerjaRecord, withSortOrder: boolean) => ({
+  year: r.year,
+  departemenon: r.departemenon || "Design & Multimedia",
+  quartal: r.quartal,
+  quartal_fokus: r.quartal_fokus || "",
+  program_kerja: r.program_kerja,
+  tujuan: r.tujuan || "",
+  realisasi: r.realisasi || "",
+  realisasi_aktual: r.realisasi_aktual || "",
+  status: r.status || "Planned",
+  progress: Number(r.progress) || 0,
+  pic: r.pic || "",
+  deadline: r.deadline || "",
+  risiko_kendala: r.risiko_kendala || "",
+  keterangan: r.keterangan || "",
+  ...(withSortOrder ? { sort_order: r.sort_order ?? null } : {}),
+});
 type SortOption =
   | "quartal_asc"
   | "quartal_desc"
@@ -190,6 +214,9 @@ export default function ProgramKerjaPage() {
   // Year filter & navigation
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [isAddYearOpen, setIsAddYearOpen] = useState(false);
+  // Tahun yang ditambahkan manual (belum punya data) tetap muncul setelah reload
+  const [extraYears, setExtraYears] = useState<number[]>([]);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [newYearInput, setNewYearInput] = useState<string>("");
 
   // Filters & Search
@@ -283,10 +310,18 @@ export default function ProgramKerjaPage() {
           updated_at: item.updated_at,
         }));
 
-        setRecords(dbRecords);
+        // Jangan buang baris lokal yang belum berhasil tersimpan ke DB
+        let unsynced: ProgramKerjaRecord[] = [];
+        try {
+          const cached = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || "[]");
+          if (Array.isArray(cached)) unsynced = cached.filter((r: ProgramKerjaRecord) => r?.id && isUnsyncedId(r.id));
+        } catch {}
+        const merged = [...dbRecords, ...unsynced];
+
+        setRecords(merged);
         setSupabaseConnected(true);
         loadedFromDb = true;
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(dbRecords));
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
       } else if (!error && data && data.length === 0) {
         // DB terhubung namun masih kosong, gunakan initial seed
         setSupabaseConnected(true);
@@ -324,6 +359,16 @@ export default function ProgramKerjaPage() {
     loadData();
   }, []);
 
+  // Pulihkan tahun terakhir & tahun tambahan dari browser
+  useEffect(() => {
+    try {
+      const y = Number(localStorage.getItem(YEAR_STORAGE_KEY));
+      if (y >= 2000 && y <= 2100) setSelectedYear(y);
+      const extra = JSON.parse(localStorage.getItem(EXTRA_YEARS_STORAGE_KEY) || "[]");
+      if (Array.isArray(extra)) setExtraYears(extra.map(Number).filter((n) => n >= 2000 && n <= 2100));
+    } catch {}
+  }, []);
+
   // Pulihkan pilihan sorting dari browser
   useEffect(() => {
     try {
@@ -341,6 +386,9 @@ export default function ProgramKerjaPage() {
   // Ganti tahun: reset semua filter agar filter tahun sebelumnya tidak terbawa
   const handleChangeYear = (year: number) => {
     setSelectedYear(year);
+    try {
+      localStorage.setItem(YEAR_STORAGE_KEY, String(year));
+    } catch {}
     setSearchTerm("");
     setQuartalFilter("all");
     setStatusFilter("all");
@@ -357,9 +405,13 @@ export default function ProgramKerjaPage() {
     // Ensure selectedYear and default 2026 exist
     yearSet.add(2026);
     yearSet.add(selectedYear);
+    extraYears.forEach((y) => yearSet.add(y));
 
     return Array.from(yearSet).sort((a, b) => b - a);
-  }, [records, selectedYear]);
+  }, [records, selectedYear, extraYears]);
+
+  // Baris yang belum tersimpan ke database (insert sebelumnya gagal)
+  const unsyncedRecords = useMemo(() => records.filter((r) => isUnsyncedId(r.id)), [records]);
 
   // Records for currently selected year
   const yearRecords = useMemo(() => {
@@ -636,11 +688,12 @@ export default function ProgramKerjaPage() {
           updated_at: new Date().toISOString(),
         };
 
+        const previous = records;
         const updatedList = records.map((r) => (r.id === editingRecord.id ? updatedRecord : r));
         await saveRecords(updatedList);
 
-        if (supabaseConnected) {
-          await supabase
+        if (supabaseConnected && !isUnsyncedId(editingRecord.id)) {
+          const { error } = await supabase
             .from("program_kerja")
             .update({
               year: updatedRecord.year,
@@ -660,6 +713,10 @@ export default function ProgramKerjaPage() {
               ...(hasSortColumn ? { sort_order: updatedRecord.sort_order ?? null } : {}),
             })
             .eq("id", editingRecord.id);
+          if (error) {
+            await saveRecords(previous);
+            throw new Error(error.message);
+          }
         }
 
         toast.success("Program kerja berhasil diperbarui!");
@@ -690,7 +747,7 @@ export default function ProgramKerjaPage() {
         await saveRecords(updatedList);
 
         if (supabaseConnected) {
-          const { data: inserted } = await supabase.from("program_kerja").insert({
+          const { data: inserted, error: insertError } = await supabase.from("program_kerja").insert({
             year: newRecord.year,
             departemenon: newRecord.departemenon,
             quartal: newRecord.quartal,
@@ -710,6 +767,13 @@ export default function ProgramKerjaPage() {
           // Pakai id dari DB agar edit / hapus / urutkan langsung mengenai baris yang benar
           if (inserted?.id) {
             await saveRecords(updatedList.map((r) => (r.id === newRecord.id ? { ...r, id: inserted.id } : r)));
+          } else {
+            toast.error(
+              `Program tersimpan di browser ini saja, gagal masuk database${insertError ? `: ${insertError.message}` : "."} Gunakan tombol "Simpan ke database" untuk mencoba lagi.`,
+              { duration: 10000 },
+            );
+            setIsFormOpen(false);
+            return;
           }
         }
 
@@ -727,11 +791,16 @@ export default function ProgramKerjaPage() {
   const handleDeleteRecord = async () => {
     if (!deletingRecord) return;
     try {
+      const previous = records;
       const updatedList = records.filter((r) => r.id !== deletingRecord.id);
       await saveRecords(updatedList);
 
-      if (supabaseConnected) {
-        await supabase.from("program_kerja").delete().eq("id", deletingRecord.id);
+      if (supabaseConnected && !isUnsyncedId(deletingRecord.id)) {
+        const { error } = await supabase.from("program_kerja").delete().eq("id", deletingRecord.id);
+        if (error) {
+          await saveRecords(previous);
+          throw new Error(error.message);
+        }
       }
 
       toast.success("Program kerja berhasil dihapus.");
@@ -744,11 +813,16 @@ export default function ProgramKerjaPage() {
 
   const handleDeleteAllForYear = async () => {
     try {
+      const previous = records;
       const updatedList = records.filter((r) => Number(r.year) !== selectedYear);
       await saveRecords(updatedList);
 
       if (supabaseConnected) {
-        await supabase.from("program_kerja").delete().eq("year", selectedYear);
+        const { error } = await supabase.from("program_kerja").delete().eq("year", selectedYear);
+        if (error) {
+          await saveRecords(previous);
+          throw new Error(error.message);
+        }
       }
 
       toast.success(`Semua program kerja untuk tahun ${selectedYear} telah dibersihkan.`);
@@ -767,6 +841,13 @@ export default function ProgramKerjaPage() {
     }
 
     handleChangeYear(yr);
+    setExtraYears((prev) => {
+      const next = prev.includes(yr) ? prev : [...prev, yr];
+      try {
+        localStorage.setItem(EXTRA_YEARS_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
     setIsAddYearOpen(false);
     setNewYearInput("");
     toast.success(`Tahun ${yr} dipilih. Anda dapat menambahkan atau mengimpor data untuk tahun ini.`);
@@ -990,43 +1071,37 @@ export default function ProgramKerjaPage() {
         finalRecords = normalizedImportRows;
       }
 
+      // Sinkronisasi ke Supabase lebih dulu: data baru di-insert dulu, data lama baru
+      // dihapus setelah insert berhasil — jadi kalau insert gagal, data lama tidak ikut hilang.
+      if (supabaseConnected) {
+        const payload = normalizedImportRows.map((r) => toDbRow(r, hasSortColumn));
+        const { data: inserted, error: insertError } = await supabase
+          .from("program_kerja")
+          .insert(payload)
+          .select("id");
+        if (insertError || !inserted || inserted.length !== normalizedImportRows.length) {
+          throw new Error(
+            `Data tidak tersimpan ke database${insertError ? `: ${insertError.message}` : "."} Data lama tidak diubah.`,
+          );
+        }
+        const newIds = inserted.map((x) => x.id as string);
+
+        if (importMode === "replace_year" || importMode === "replace_all") {
+          let del = supabase.from("program_kerja").delete().not("id", "in", `(${newIds.join(",")})`);
+          if (importMode === "replace_year") del = del.eq("year", yearToApply);
+          const { error: deleteError } = await del;
+          if (deleteError) {
+            toast.warning(`Data baru tersimpan, tetapi data lama gagal dihapus: ${deleteError.message}`);
+          }
+        }
+
+        // Samakan id lokal dengan id DB (dikembalikan sesuai urutan insert)
+        const idMap = new Map(normalizedImportRows.map((r, i) => [r.id, newIds[i]]));
+        finalRecords = finalRecords.map((r) => (idMap.has(r.id) ? { ...r, id: idMap.get(r.id)! } : r));
+      }
+
       await saveRecords(finalRecords);
       handleChangeYear(yearToApply);
-
-      // Sinkronisasi ke Supabase jika terhubung
-      if (supabaseConnected) {
-        if (importMode === "replace_year") {
-          await supabase.from("program_kerja").delete().eq("year", yearToApply);
-        } else if (importMode === "replace_all") {
-          await supabase.from("program_kerja").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        }
-
-        // Batch insert ke Supabase
-        const payload = normalizedImportRows.map((r) => ({
-          year: r.year,
-          departemenon: r.departemenon || "Design & Multimedia",
-          quartal: r.quartal,
-          quartal_fokus: r.quartal_fokus || "",
-          program_kerja: r.program_kerja,
-          tujuan: r.tujuan || "",
-          realisasi: r.realisasi || "",
-          realisasi_aktual: r.realisasi_aktual || "",
-          status: r.status || "Planned",
-          progress: r.progress || 0,
-          pic: r.pic || "",
-          deadline: r.deadline || "",
-          risiko_kendala: r.risiko_kendala || "",
-          keterangan: r.keterangan || "",
-          ...(hasSortColumn ? { sort_order: r.sort_order ?? null } : {}),
-        }));
-
-        const { data: inserted } = await supabase.from("program_kerja").insert(payload).select("id");
-        // Samakan id lokal dengan id DB (dikembalikan sesuai urutan insert)
-        if (inserted && inserted.length === normalizedImportRows.length) {
-          const idMap = new Map(normalizedImportRows.map((r, i) => [r.id, inserted[i].id as string]));
-          await saveRecords(finalRecords.map((r) => (idMap.has(r.id) ? { ...r, id: idMap.get(r.id)! } : r)));
-        }
-      }
 
       setIsImportModalOpen(false);
       toast.success(`Berhasil mengimpor ${normalizedImportRows.length} program kerja untuk tahun ${yearToApply}!`);
@@ -1034,6 +1109,28 @@ export default function ProgramKerjaPage() {
       toast.error("Gagal menyelesaikan import: " + err.message);
     } finally {
       setIsProcessingImport(false);
+    }
+  };
+
+  // Kirim ulang baris yang belum tersimpan ke database
+  const handleSyncUnsynced = async () => {
+    if (unsyncedRecords.length === 0) return;
+    setIsSyncing(true);
+    try {
+      const { data: inserted, error } = await supabase
+        .from("program_kerja")
+        .insert(unsyncedRecords.map((r) => toDbRow(r, hasSortColumn)))
+        .select("id");
+      if (error || !inserted || inserted.length !== unsyncedRecords.length) {
+        throw new Error(error?.message || "jumlah baris tersimpan tidak cocok");
+      }
+      const idMap = new Map(unsyncedRecords.map((r, i) => [r.id, inserted[i].id as string]));
+      await saveRecords(records.map((r) => (idMap.has(r.id) ? { ...r, id: idMap.get(r.id)! } : r)));
+      toast.success(`${inserted.length} program kerja berhasil disimpan ke database.`);
+    } catch (err: any) {
+      toast.error("Gagal menyimpan ke database: " + (err?.message || ""), { duration: 10000 });
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -1359,6 +1456,28 @@ notify pgrst, 'reload schema';`;
       </div>
 
       {/* DB / Sync Notice */}
+      {supabaseConnected && unsyncedRecords.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl text-xs text-rose-800 dark:text-rose-300">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <span>
+              <strong>{unsyncedRecords.length} program kerja belum tersimpan ke database</strong>
+              {" "}(tahun {Array.from(new Set(unsyncedRecords.map((r) => r.year))).sort().join(", ")}). Data ini baru ada di browser ini dan bisa hilang.
+            </span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleSyncUnsynced}
+            disabled={isSyncing}
+            className="h-7 text-xs border-rose-300 dark:border-rose-700"
+          >
+            {isSyncing && <Loader2 className="size-3.5 animate-spin" />}
+            Simpan ke database
+          </Button>
+        </div>
+      )}
+
       {supabaseConnected === false && (
         <div className="flex items-center justify-between p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl text-xs text-amber-800 dark:text-amber-300">
           <div className="flex items-center gap-2">
