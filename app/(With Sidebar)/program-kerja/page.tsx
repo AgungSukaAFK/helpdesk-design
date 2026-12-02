@@ -1337,11 +1337,11 @@ notify pgrst, 'reload schema';`;
       />
 
       {/* ==================== 1. TOP HEADER & YEAR NAVIGATOR ==================== */}
-      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5 bg-card border rounded-2xl p-5 sm:p-6 shadow-xs relative overflow-hidden">
+      <div className="flex flex-col gap-5 bg-card border rounded-2xl p-5 sm:p-6 shadow-xs relative overflow-hidden">
         <div className="absolute top-0 right-0 w-96 h-96 bg-primary/5 rounded-full blur-3xl -z-10 pointer-events-none" />
 
-        {/* Title */}
-        <div className="flex items-start gap-3.5 min-w-0">
+        {/* Title — selebar section */}
+        <div className="flex items-start gap-3.5 min-w-0 w-full">
           <div className="size-11 shrink-0 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
             <FolderKanban className="size-5" />
           </div>
@@ -1359,8 +1359,8 @@ notify pgrst, 'reload schema';`;
           </div>
         </div>
 
-        {/* Action Controls & Year Selector */}
-        <div className="flex flex-wrap items-center gap-2 xl:justify-end xl:shrink-0">
+        {/* Action Controls & Year Selector — di bawah judul */}
+        <div className="flex flex-wrap items-center gap-2 pt-4 border-t">
           {/* Year Switcher Box */}
           <div className="flex items-center gap-1 h-9 pl-2.5 pr-0.5 bg-muted/70 rounded-lg border">
             <Calendar className="size-4 text-muted-foreground" />
@@ -1399,7 +1399,7 @@ notify pgrst, 'reload schema';`;
           </div>
 
           {/* Export group */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 md:ml-auto">
             <Button
               variant="outline"
               size="sm"
