@@ -3,6 +3,24 @@ import { DropHint, PageFileDrop } from "@/components/file-drop";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { CSS } from "@dnd-kit/utilities";
+import {
   AlertCircle,
   ArrowUpDown,
   BarChart3,
@@ -10,6 +28,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  GripVertical,
   Copy,
   Download,
   FileSpreadsheet,
@@ -86,10 +105,13 @@ import {
   CANONICAL_QUARTALS,
   INITIAL_PROGRAM_KERJA_2026,
   ProgramKerjaRecord,
+  compareManualOrder,
   getQuartalColor,
   getStatusBadgeVariant,
   normalizeQuartal,
   parseQuartalAndFocus,
+  quartalNumber,
+  sortProkerForExport,
 } from "@/lib/program-kerja-seed";
 
 const LOCAL_STORAGE_KEY = "program_kerja_records_v1";
@@ -103,8 +125,8 @@ type SortOption =
   | "ditambah_desc"
   | "ditambah_asc";
 const SORT_OPTIONS: { value: SortOption; label: string }[] = [
-  { value: "quartal_asc", label: "Quartal (1 → 4)" },
-  { value: "quartal_desc", label: "Quartal (4 → 1)" },
+  { value: "quartal_asc", label: "Urutan manual (Q1 → Q4)" },
+  { value: "quartal_desc", label: "Urutan manual (Q4 → Q1)" },
   { value: "abjad_asc", label: "Abjad (A → Z)" },
   { value: "abjad_desc", label: "Abjad (Z → A)" },
   { value: "diubah_desc", label: "Terakhir diubah" },
@@ -112,6 +134,46 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: "ditambah_asc", label: "Terlama ditambah" },
 ];
 const isQuartalSort = (s: SortOption) => s === "quartal_asc" || s === "quartal_desc";
+
+/** Baris tabel yang bisa di-drag; handle drag diberikan ke children lewat render-prop. */
+function SortableRow({
+  id,
+  disabled,
+  className,
+  children,
+}: {
+  id: string;
+  disabled: boolean;
+  className?: string;
+  children: (handle: React.ReactNode) => React.ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    disabled,
+  });
+  const handle = disabled ? null : (
+    <button
+      type="button"
+      ref={setActivatorNodeRef}
+      {...attributes}
+      {...listeners}
+      className="-ml-1.5 shrink-0 rounded p-0.5 text-muted-foreground/60 hover:text-foreground hover:bg-muted cursor-grab active:cursor-grabbing touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      title="Tarik untuk mengubah urutan"
+      aria-label="Tarik untuk mengubah urutan"
+    >
+      <GripVertical className="size-4" />
+    </button>
+  );
+  return (
+    <TableRow
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`${className ?? ""} ${isDragging ? "relative z-20 bg-card shadow-lg ring-1 ring-primary/40 opacity-95" : ""}`}
+    >
+      {children(handle)}
+    </TableRow>
+  );
+}
 
 export default function ProgramKerjaPage() {
   const supabase = createClient();
@@ -121,6 +183,8 @@ export default function ProgramKerjaPage() {
   const [records, setRecords] = useState<ProgramKerjaRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [supabaseConnected, setSupabaseConnected] = useState<boolean | null>(null);
+  // Kolom sort_order ada di DB (migrasi 0037 sudah dijalankan)?
+  const [hasSortColumn, setHasSortColumn] = useState(false);
   const [showDbNotice, setShowDbNotice] = useState(false);
 
   // Year filter & navigation
@@ -184,6 +248,10 @@ export default function ProgramKerjaPage() {
     let loadedFromDb = false;
 
     try {
+      // Cek apakah kolom urutan manual sudah tersedia
+      const probe = await supabase.from("program_kerja").select("sort_order").limit(1);
+      setHasSortColumn(!probe.error);
+
       // Coba fetch dari Supabase
       const { data, error } = await supabase
         .from("program_kerja")
@@ -210,6 +278,7 @@ export default function ProgramKerjaPage() {
           deadline: item.deadline || "",
           risiko_kendala: item.risiko_kendala || "",
           keterangan: item.keterangan || "",
+          sort_order: item.sort_order ?? null,
           created_at: item.created_at,
           updated_at: item.updated_at,
         }));
@@ -269,6 +338,15 @@ export default function ProgramKerjaPage() {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(newRecords));
   };
 
+  // Ganti tahun: reset semua filter agar filter tahun sebelumnya tidak terbawa
+  const handleChangeYear = (year: number) => {
+    setSelectedYear(year);
+    setSearchTerm("");
+    setQuartalFilter("all");
+    setStatusFilter("all");
+    setPicFilter("all");
+  };
+
   // ==================== 2. DERIVED DATA & METRICS ====================
   // List of available years
   const availableYears = useMemo(() => {
@@ -296,6 +374,11 @@ export default function ProgramKerjaPage() {
     });
     return Array.from(pics).sort();
   }, [yearRecords]);
+
+  // PIC terpilih tidak ada di tahun aktif → kembalikan ke "Semua PIC"
+  useEffect(() => {
+    if (picFilter !== "all" && !uniquePics.includes(picFilter)) setPicFilter("all");
+  }, [uniquePics, picFilter]);
 
   // Year KPI Statistics
   const stats = useMemo(() => {
@@ -392,14 +475,12 @@ export default function ProgramKerjaPage() {
 
       // PIC filter
       if (picFilter !== "all") {
-        if (rec.pic !== picFilter) return false;
+        if ((rec.pic || "").trim() !== picFilter) return false;
       }
 
       return true;
     });
 
-    // Sort by quartal (1 → 4 or 4 → 1), stable with created_at as tiebreaker
-    const quartalNumber = (quartal: string) => Number(normalizeQuartal(quartal).replace(/\D/g, "")) || 0;
     const timeOf = (v?: string | null) => (v ? new Date(v).getTime() || 0 : 0);
     const byName = (a: ProgramKerjaRecord, b: ProgramKerjaRecord) =>
       String(a.program_kerja).localeCompare(String(b.program_kerja), "id", { sensitivity: "base", numeric: true });
@@ -413,11 +494,12 @@ export default function ProgramKerjaPage() {
       return filtered.sort((a, b) => timeOf(b.created_at) - timeOf(a.created_at) || byName(a, b));
     if (sortBy === "ditambah_asc")
       return filtered.sort((a, b) => timeOf(a.created_at) - timeOf(b.created_at) || byName(a, b));
+    // Urutan manual: per quartal (1 → 4 / 4 → 1), di dalam quartal mengikuti hasil drag & drop
     return filtered.sort((a, b) => {
       const diff = quartalNumber(a.quartal) - quartalNumber(b.quartal);
       const direction = sortBy === "quartal_asc" ? 1 : -1;
       if (diff !== 0) return diff * direction;
-      return String(a.program_kerja).localeCompare(String(b.program_kerja));
+      return compareManualOrder(a, b);
     });
   }, [yearRecords, searchTerm, quartalFilter, statusFilter, picFilter, sortBy]);
 
@@ -440,6 +522,54 @@ export default function ProgramKerjaPage() {
   }, [filteredRecords]);
 
   // ==================== 3. CRUD HANDLERS ====================
+  // sort_order untuk baris baru di akhir quartal. undefined jika quartal itu belum
+  // pernah diurutkan manual (baris baru otomatis di akhir karena created_at terbaru).
+  const nextSortOrder = (list: ProgramKerjaRecord[], year: number, quartal: string, excludeId?: string) => {
+    const group = list.filter(
+      (r) => r.id !== excludeId && Number(r.year) === year && normalizeQuartal(r.quartal) === normalizeQuartal(quartal),
+    );
+    if (group.some((r) => r.sort_order == null)) return undefined;
+    return group.reduce((max, r) => Math.max(max, r.sort_order ?? -1), -1) + 1;
+  };
+
+  // Drag & drop hanya aktif di mode urutan manual dan tanpa filter yang menyembunyikan baris
+  const filtersHideRows = !!searchTerm.trim() || statusFilter !== "all" || picFilter !== "all";
+  const canReorder = isQuartalSort(sortBy) && !filtersHideRows;
+
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const handleReorder = async (quartal: string, { active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const group = groupedByQuartal[quartal] || [];
+    const oldIndex = group.findIndex((r) => r.id === active.id);
+    const newIndex = group.findIndex((r) => r.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+
+    const moved = arrayMove(group, oldIndex, newIndex);
+    const orderMap = new Map(moved.map((r, i) => [r.id, i]));
+    const changed = moved.filter((r, i) => r.sort_order !== i);
+    const previous = records;
+    // Hanya sort_order yang berubah; updated_at sengaja tidak disentuh
+    await saveRecords(records.map((r) => (orderMap.has(r.id) ? { ...r, sort_order: orderMap.get(r.id)! } : r)));
+
+    if (!supabaseConnected) return;
+    if (!hasSortColumn) {
+      toast.warning("Urutan hanya tersimpan di browser ini. Jalankan migrasi 0037_program_kerja_sort_order.sql agar tersimpan ke database.", {
+        id: "proker-sort-col",
+      });
+      return;
+    }
+    const results = await Promise.all(
+      changed.map((r) => supabase.from("program_kerja").update({ sort_order: orderMap.get(r.id) }).eq("id", r.id)),
+    );
+    if (results.some((res) => res.error)) {
+      await saveRecords(previous);
+      toast.error("Gagal menyimpan urutan ke database. Urutan dikembalikan.");
+    }
+  };
   const handleOpenAddForm = () => {
     setEditingRecord(null);
     setFormData({
@@ -498,6 +628,11 @@ export default function ProgramKerjaPage() {
           deadline: formData.deadline?.trim() || "",
           risiko_kendala: formData.risiko_kendala?.trim() || "",
           keterangan: formData.keterangan?.trim() || "",
+          // Pindah quartal/tahun → taruh di akhir quartal tujuan
+          sort_order:
+            targetYear === Number(editingRecord.year) && targetQuartal === normalizeQuartal(editingRecord.quartal)
+              ? editingRecord.sort_order
+              : nextSortOrder(records, targetYear, targetQuartal, editingRecord.id),
           updated_at: new Date().toISOString(),
         };
 
@@ -522,6 +657,7 @@ export default function ProgramKerjaPage() {
               deadline: updatedRecord.deadline,
               risiko_kendala: updatedRecord.risiko_kendala,
               keterangan: updatedRecord.keterangan,
+              ...(hasSortColumn ? { sort_order: updatedRecord.sort_order ?? null } : {}),
             })
             .eq("id", editingRecord.id);
         }
@@ -545,6 +681,7 @@ export default function ProgramKerjaPage() {
           deadline: formData.deadline?.trim() || "",
           risiko_kendala: formData.risiko_kendala?.trim() || "",
           keterangan: formData.keterangan?.trim() || "",
+          sort_order: nextSortOrder(records, targetYear, targetQuartal),
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
@@ -553,7 +690,7 @@ export default function ProgramKerjaPage() {
         await saveRecords(updatedList);
 
         if (supabaseConnected) {
-          await supabase.from("program_kerja").insert({
+          const { data: inserted } = await supabase.from("program_kerja").insert({
             year: newRecord.year,
             departemenon: newRecord.departemenon,
             quartal: newRecord.quartal,
@@ -568,7 +705,12 @@ export default function ProgramKerjaPage() {
             deadline: newRecord.deadline,
             risiko_kendala: newRecord.risiko_kendala,
             keterangan: newRecord.keterangan,
-          });
+            ...(hasSortColumn ? { sort_order: newRecord.sort_order ?? null } : {}),
+          }).select("id").single();
+          // Pakai id dari DB agar edit / hapus / urutkan langsung mengenai baris yang benar
+          if (inserted?.id) {
+            await saveRecords(updatedList.map((r) => (r.id === newRecord.id ? { ...r, id: inserted.id } : r)));
+          }
         }
 
         toast.success("Program kerja baru berhasil ditambahkan!");
@@ -624,7 +766,7 @@ export default function ProgramKerjaPage() {
       return;
     }
 
-    setSelectedYear(yr);
+    handleChangeYear(yr);
     setIsAddYearOpen(false);
     setNewYearInput("");
     toast.success(`Tahun ${yr} dipilih. Anda dapat menambahkan atau mengimpor data untuk tahun ini.`);
@@ -817,10 +959,22 @@ export default function ProgramKerjaPage() {
     try {
       const yearToApply = targetImportYear;
       // Adjust year for all parsed rows to match targetImportYear
-      const normalizedImportRows = importPreviewRows.map((r) => ({
-        ...r,
-        year: yearToApply,
-      }));
+      // Urutan di file = urutan manual per quartal (mode tambah: dilanjutkan setelah data yang ada)
+      const counters = new Map<string, number>();
+      const normalizedImportRows = importPreviewRows.map((r) => {
+        const q = normalizeQuartal(r.quartal);
+        let next = counters.get(q);
+        if (next === undefined) {
+          next =
+            importMode === "append_year"
+              ? records
+                  .filter((x) => Number(x.year) === yearToApply && normalizeQuartal(x.quartal) === q)
+                  .reduce((max, x) => Math.max(max, x.sort_order ?? -1), -1) + 1
+              : 0;
+        }
+        counters.set(q, next + 1);
+        return { ...r, year: yearToApply, sort_order: next };
+      });
 
       let finalRecords: ProgramKerjaRecord[] = [];
 
@@ -837,7 +991,7 @@ export default function ProgramKerjaPage() {
       }
 
       await saveRecords(finalRecords);
-      setSelectedYear(yearToApply);
+      handleChangeYear(yearToApply);
 
       // Sinkronisasi ke Supabase jika terhubung
       if (supabaseConnected) {
@@ -863,9 +1017,15 @@ export default function ProgramKerjaPage() {
           deadline: r.deadline || "",
           risiko_kendala: r.risiko_kendala || "",
           keterangan: r.keterangan || "",
+          ...(hasSortColumn ? { sort_order: r.sort_order ?? null } : {}),
         }));
 
-        await supabase.from("program_kerja").insert(payload);
+        const { data: inserted } = await supabase.from("program_kerja").insert(payload).select("id");
+        // Samakan id lokal dengan id DB (dikembalikan sesuai urutan insert)
+        if (inserted && inserted.length === normalizedImportRows.length) {
+          const idMap = new Map(normalizedImportRows.map((r, i) => [r.id, inserted[i].id as string]));
+          await saveRecords(finalRecords.map((r) => (idMap.has(r.id) ? { ...r, id: idMap.get(r.id)! } : r)));
+        }
       }
 
       setIsImportModalOpen(false);
@@ -903,11 +1063,8 @@ export default function ProgramKerjaPage() {
       return;
     }
 
-    // Sort by Quartal and Created
-    const sorted = [...dataToExport].sort((a, b) => {
-      if (a.year !== b.year) return b.year - a.year;
-      return a.quartal.localeCompare(b.quartal);
-    });
+    // Tahun → Quartal 1–4 → urutan manual (drag & drop) di tabel
+    const sorted = sortProkerForExport(dataToExport);
 
     try {
       const wb = await bukuBaru();
@@ -1043,6 +1200,7 @@ create table if not exists public.program_kerja (
   deadline text default '',
   risiko_kendala text default '',
   keterangan text default '',
+  sort_order integer,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -1078,48 +1236,44 @@ notify pgrst, 'reload schema';`;
       />
 
       {/* ==================== 1. TOP HEADER & YEAR NAVIGATOR ==================== */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-card border rounded-2xl p-6 shadow-xs relative overflow-hidden">
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5 bg-card border rounded-2xl p-5 sm:p-6 shadow-xs relative overflow-hidden">
         <div className="absolute top-0 right-0 w-96 h-96 bg-primary/5 rounded-full blur-3xl -z-10 pointer-events-none" />
 
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
-              <FolderKanban className="size-5" />
+        {/* Title */}
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="size-11 shrink-0 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+            <FolderKanban className="size-5" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight leading-tight">Program Kerja</h1>
+              <Badge variant="outline" className="bg-primary/5 text-primary border-primary/20 text-xs font-semibold px-2 py-0.5">
+                Design & Multimedia
+              </Badge>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-bold tracking-tight">Program Kerja</h1>
-                <Badge variant="outline" className="bg-primary/5 text-primary border-primary/20 text-xs font-semibold px-2 py-0.5">
-                  Design & Multimedia
-                </Badge>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Agenda kerja per quartal, pelacakan realisasi aktual, status, dan import/export tahunan.
-              </p>
-              <DropHint className="mt-1" />
-            </div>
+            <p className="text-sm text-muted-foreground">
+              Agenda kerja per quartal, pelacakan realisasi aktual, status, dan import/export tahunan.
+            </p>
+            <DropHint />
           </div>
         </div>
 
         {/* Action Controls & Year Selector */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 xl:justify-end xl:shrink-0">
           {/* Year Switcher Box */}
-          <div className="flex items-center gap-1.5 bg-muted/70 p-1 rounded-xl border">
-            <Calendar className="size-4 ml-2 text-muted-foreground" />
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-1">Tahun:</span>
+          <div className="flex items-center gap-1 h-9 pl-2.5 pr-0.5 bg-muted/70 rounded-lg border">
+            <Calendar className="size-4 text-muted-foreground" />
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-1">Tahun</span>
             <Mounted
               fallback={
-                <div className="w-[110px] h-8 rounded-md border bg-background shadow-2xs" />
+                <div className="w-[96px] h-7 rounded-md border bg-background shadow-2xs" />
               }
             >
               <Select
                 value={String(selectedYear)}
-                onValueChange={(val) => {
-                  setSelectedYear(Number(val));
-                  setQuartalFilter("all");
-                }}
+                onValueChange={(val) => handleChangeYear(Number(val))}
               >
-                <SelectTrigger className="w-[110px] h-8 bg-background font-bold text-sm border shadow-2xs">
+                <SelectTrigger size="sm" className="w-[96px] h-7 bg-background font-bold text-sm border shadow-2xs">
                   <SelectValue placeholder="Pilih Tahun" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1135,7 +1289,7 @@ notify pgrst, 'reload schema';`;
             <Button
               variant="ghost"
               size="icon"
-              className="size-8 text-muted-foreground hover:text-foreground"
+              className="size-7 text-muted-foreground hover:text-foreground"
               title="Tambah Tahun Baru"
               onClick={() => setIsAddYearOpen(true)}
             >
@@ -1143,24 +1297,13 @@ notify pgrst, 'reload schema';`;
             </Button>
           </div>
 
-          {/* Import Button */}
-          <Button
-            variant="default"
-            size="sm"
-            onClick={() => fileInputRef.current?.click()}
-            className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-xs"
-          >
-            <FileUp className="size-4" />
-            <span>Import Per-Tahun</span>
-          </Button>
-
-          {/* Export Dropdown / Button */}
-          <div className="flex items-center gap-1">
+          {/* Export group */}
+          <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
               onClick={() => handleExportExcel(false)}
-              className="gap-1.5 font-medium shadow-2xs"
+              className="h-9 gap-1.5 font-medium shadow-2xs"
             >
               <Download className="size-4 text-primary" />
               <span>Export {selectedYear}</span>
@@ -1170,7 +1313,7 @@ notify pgrst, 'reload schema';`;
               size="sm"
               onClick={handleExportPptx}
               disabled={isExportingPptx}
-              className="gap-1.5 font-medium shadow-2xs"
+              className="h-9 gap-1.5 font-medium shadow-2xs"
               title="Export presentasi gaya QCC (PowerPoint)"
             >
               {isExportingPptx ? (
@@ -1181,25 +1324,37 @@ notify pgrst, 'reload schema';`;
               <span>PPTX QCC</span>
             </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               size="icon"
-              className="size-8"
+              className="size-9 shadow-2xs"
               title="Download Template Excel"
+              aria-label="Download Template Excel"
               onClick={handleDownloadTemplate}
             >
               <FileSpreadsheet className="size-4 text-emerald-600" />
             </Button>
           </div>
 
-          {/* Add Proker Button */}
-          <Button
-            size="sm"
-            onClick={handleOpenAddForm}
-            className="gap-1.5 shadow-xs font-semibold"
-          >
-            <Plus className="size-4" />
-            <span>Tambah Program</span>
-          </Button>
+          {/* Import & Add */}
+          <div className="flex items-center gap-2">
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-xs"
+            >
+              <FileUp className="size-4" />
+              <span>Import Per-Tahun</span>
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleOpenAddForm}
+              className="h-9 gap-1.5 shadow-xs font-semibold"
+            >
+              <Plus className="size-4" />
+              <span>Tambah Program</span>
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -1418,25 +1573,23 @@ notify pgrst, 'reload schema';`;
           </Mounted>
 
           {/* PIC Filter */}
-          {uniquePics.length > 0 && (
-            <Mounted
-              fallback={<div className="w-[150px] h-9 rounded-md border bg-background" />}
-            >
-              <Select value={picFilter} onValueChange={setPicFilter}>
-                <SelectTrigger className="w-[150px] h-9 text-xs">
-                  <SelectValue placeholder="Semua PIC" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Semua PIC</SelectItem>
-                  {uniquePics.map((p) => (
-                    <SelectItem key={p} value={p}>
-                      {p}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Mounted>
-          )}
+          <Mounted
+            fallback={<div className="w-[150px] h-9 rounded-md border bg-background" />}
+          >
+            <Select value={picFilter} onValueChange={setPicFilter} disabled={uniquePics.length === 0}>
+              <SelectTrigger className="w-[150px] h-9 text-xs" title={uniquePics.length === 0 ? "Belum ada PIC di tahun ini" : "Filter PIC"}>
+                <SelectValue placeholder="Semua PIC" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Semua PIC</SelectItem>
+                {uniquePics.map((p) => (
+                  <SelectItem key={p} value={p}>
+                    {p}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Mounted>
 
           {/* Sort by Quartal */}
           <Mounted
@@ -1534,6 +1687,16 @@ notify pgrst, 'reload schema';`;
       ) : viewMode === "table" ? (
         /* TABLE VIEW (Presisi sesuai template lampiran) */
         <div className="bg-card border rounded-2xl shadow-xs overflow-hidden">
+          <div className="flex items-center gap-2 px-4 py-2 border-b text-xs text-muted-foreground">
+            <GripVertical className="size-3.5 shrink-0" />
+            {canReorder ? (
+              <span>Tarik ikon di kolom Quartal untuk mengubah urutan program dalam satu quartal. Urutan ini juga dipakai saat export Excel &amp; PPTX.</span>
+            ) : (
+              <span>
+                Ubah urutan dengan drag &amp; drop hanya bisa di sorting <strong>Urutan manual</strong> tanpa filter pencarian, status, atau PIC.
+              </span>
+            )}
+          </div>
           <div className="overflow-x-auto">
             <Table>
               <TableHeader className="bg-muted/60 sticky top-0 z-10">
@@ -1553,20 +1716,17 @@ notify pgrst, 'reload schema';`;
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(isQuartalSort(sortBy)
-                  ? Object.entries(groupedByQuartal)
-                  : ([["", filteredRecords]] as [string, ProgramKerjaRecord[]][])
-                )
+                {/* Selalu dikelompokkan per quartal; sorting lain berlaku di dalam tiap quartal */}
+                {Object.entries(groupedByQuartal)
                   .filter(([, items]) => items.length > 0)
                   .sort((a, b) => {
-                    if (!isQuartalSort(sortBy)) return 0;
                     const ia = CANONICAL_QUARTALS.indexOf(
                       a[0] as (typeof CANONICAL_QUARTALS)[number],
                     );
                     const ib = CANONICAL_QUARTALS.indexOf(
                       b[0] as (typeof CANONICAL_QUARTALS)[number],
                     );
-                    return sortBy === "quartal_asc" ? ia - ib : ib - ia;
+                    return sortBy === "quartal_desc" ? ib - ia : ia - ib;
                   })
                   .map(([q, items]) => {
                     const qColor = getQuartalColor(q);
@@ -1597,21 +1757,35 @@ notify pgrst, 'reload schema';`;
                         </TableRow>
                         )}
 
-                        {items.map((item, index) => {
+                        {/* Baris hanya bisa di-drag di dalam quartal yang sama */}
+                        <DndContext
+                          sensors={dndSensors}
+                          collisionDetection={closestCenter}
+                          modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+                          onDragEnd={(e) => handleReorder(q, e)}
+                        >
+                        <SortableContext items={items.map((it) => it.id)} strategy={verticalListSortingStrategy}>
+                        {items.map((item) => {
                   const qColor = getQuartalColor(item.quartal);
                   const statusVariant = getStatusBadgeVariant(item.status || item.realisasi_aktual);
 
                   return (
-                    <TableRow
-                      key={item.id || index}
+                    <SortableRow
+                      key={item.id}
+                      id={item.id}
+                      disabled={!canReorder || items.length < 2}
                       className="hover:bg-muted/40 transition-colors group text-xs sm:text-sm"
                     >
+                      {(dragHandle) => (<>
                       {/* Quartal */}
                       <TableCell className="align-top py-3.5 w-[140px] min-w-[130px] whitespace-normal">
                         <div className="flex flex-col gap-1">
-                          <Badge variant="outline" className={`font-semibold w-fit text-[11px] ${qColor.badge}`}>
-                            {item.quartal}
-                          </Badge>
+                          <div className="flex items-center gap-1">
+                            {dragHandle}
+                            <Badge variant="outline" className={`font-semibold w-fit text-[11px] ${qColor.badge}`}>
+                              {item.quartal}
+                            </Badge>
+                          </div>
                           {item.quartal_fokus && (
                             <span className="text-[11px] text-muted-foreground italic leading-tight break-words [overflow-wrap:anywhere]">
                               Fokus: {item.quartal_fokus}
@@ -1732,9 +1906,12 @@ notify pgrst, 'reload schema';`;
                           </Button>
                         </div>
                       </TableCell>
-                    </TableRow>
+                      </>)}
+                    </SortableRow>
                         );
                       })}
+                        </SortableContext>
+                        </DndContext>
                       </Fragment>
                     );
                   })}
@@ -2307,6 +2484,7 @@ create table if not exists public.program_kerja (
   deadline text default '',
   risiko_kendala text default '',
   keterangan text default '',
+  sort_order integer,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

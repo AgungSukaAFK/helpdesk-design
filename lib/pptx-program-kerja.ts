@@ -1,5 +1,5 @@
 import type { ProgramKerjaRecord } from "@/lib/program-kerja-seed";
-import { CANONICAL_QUARTALS } from "@/lib/program-kerja-seed";
+import { CANONICAL_QUARTALS, sortProkerForExport } from "@/lib/program-kerja-seed";
 import {
   QCC,
   X_KIRI,
@@ -34,7 +34,8 @@ const WARNA_CHART: Record<string, string> = {
 const ringkasQuartal = (q: string) => q.replace("Quartal ", "Q");
 
 export async function exportProgramKerjaPptx(records: ProgramKerjaRecord[], year: number, gugus = "Design & Multimedia") {
-  const data = [...records].sort((a, b) => a.quartal.localeCompare(b.quartal));
+  // Quartal 1 → 4, di dalam quartal mengikuti urutan manual (drag & drop) di tabel
+  const data = sortProkerForExport(records);
   const total = data.length;
   const hitung = (st: string) => data.filter((r) => (r.status || "Planned") === st).length;
   const done = hitung("Done");

@@ -14,6 +14,7 @@ export interface ProgramKerjaRecord {
   deadline: string;
   risiko_kendala?: string;
   keterangan?: string;
+  sort_order?: number | null; // urutan manual (drag & drop) di dalam satu quartal
   created_at?: string;
   updated_at?: string;
 }
@@ -749,3 +750,34 @@ export const INITIAL_PROGRAM_KERJA_2026: ProgramKerjaRecord[] = [
     keterangan: "",
   },
 ];
+
+/** Nomor quartal 1–4 dari teks quartal apa pun. */
+export function quartalNumber(raw: string): number {
+  return Number(normalizeQuartal(raw).replace(/\D/g, "")) || 0;
+}
+
+const timeOf = (v?: string | null) => (v ? new Date(v).getTime() || 0 : 0);
+
+/**
+ * Urutan manual di dalam satu quartal: sort_order (hasil drag & drop),
+ * lalu waktu dibuat, lalu nama program.
+ */
+export function compareManualOrder(a: ProgramKerjaRecord, b: ProgramKerjaRecord): number {
+  const sa = a.sort_order ?? Number.MAX_SAFE_INTEGER;
+  const sb = b.sort_order ?? Number.MAX_SAFE_INTEGER;
+  if (sa !== sb) return sa - sb;
+  const ta = timeOf(a.created_at);
+  const tb = timeOf(b.created_at);
+  if (ta !== tb) return ta - tb;
+  return String(a.program_kerja).localeCompare(String(b.program_kerja), "id", { sensitivity: "base", numeric: true });
+}
+
+/** Urutan baku untuk export: tahun terbaru dulu, Quartal 1 → 4, lalu urutan manual. */
+export function sortProkerForExport(records: ProgramKerjaRecord[]): ProgramKerjaRecord[] {
+  return [...records].sort(
+    (a, b) =>
+      Number(b.year) - Number(a.year) ||
+      quartalNumber(a.quartal) - quartalNumber(b.quartal) ||
+      compareManualOrder(a, b),
+  );
+}
