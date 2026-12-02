@@ -121,6 +121,8 @@ const EXTRA_YEARS_STORAGE_KEY = "program_kerja_extra_years_v1";
 
 /** Baris yang dibuat di halaman ini tapi belum punya id dari database (gagal tersimpan). */
 const isUnsyncedId = (id: string) => /^(proker|import)-\d{13}-/.test(id);
+/** Semua baris dari database ber-id UUID; selain itu berarti hanya ada di browser. */
+const isDbId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 /** Kolom DB untuk insert / update (tanpa id & timestamp). */
 const toDbRow = (r: ProgramKerjaRecord, withSortOrder: boolean) => ({
@@ -411,7 +413,8 @@ export default function ProgramKerjaPage() {
   }, [records, selectedYear, extraYears]);
 
   // Baris yang belum tersimpan ke database (insert sebelumnya gagal)
-  const unsyncedRecords = useMemo(() => records.filter((r) => isUnsyncedId(r.id)), [records]);
+  // (DB kosong → semua data lokal, termasuk data contoh, dianggap belum tersimpan)
+  const unsyncedRecords = useMemo(() => records.filter((r) => !isDbId(r.id)), [records]);
 
   // Records for currently selected year
   const yearRecords = useMemo(() => {
@@ -692,7 +695,7 @@ export default function ProgramKerjaPage() {
         const updatedList = records.map((r) => (r.id === editingRecord.id ? updatedRecord : r));
         await saveRecords(updatedList);
 
-        if (supabaseConnected && !isUnsyncedId(editingRecord.id)) {
+        if (supabaseConnected && isDbId(editingRecord.id)) {
           const { error } = await supabase
             .from("program_kerja")
             .update({
@@ -795,7 +798,7 @@ export default function ProgramKerjaPage() {
       const updatedList = records.filter((r) => r.id !== deletingRecord.id);
       await saveRecords(updatedList);
 
-      if (supabaseConnected && !isUnsyncedId(deletingRecord.id)) {
+      if (supabaseConnected && isDbId(deletingRecord.id)) {
         const { error } = await supabase.from("program_kerja").delete().eq("id", deletingRecord.id);
         if (error) {
           await saveRecords(previous);
