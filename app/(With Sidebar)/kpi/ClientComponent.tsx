@@ -86,6 +86,12 @@ interface KpiRow {
   departemen: string;
   data_source: string;
   note: string;
+  /**
+   * true  = realisasi diisi manual (tidak ikut update otomatis),
+   * false = realisasi mengikuti kalkulasi sistem,
+   * undefined = data lama (sebelum flag ini ada).
+   */
+  realisasi_manual?: boolean;
   raw?: Record<string, any>;
 }
 
@@ -195,6 +201,9 @@ export default function KpiClientComponent() {
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateSource, setTemplateSource] = useState<string>("");
 
+  // Realisasi diisi manual pada form edit (tidak ikut update otomatis dari sistem)
+  const [realisasiManual, setRealisasiManual] = useState(false);
+
   // Form State for Edit Modal
   const [formData, setFormData] = useState<Omit<KpiRow, "id" | "no" | "skor" | "skor_akhir" | "nilai_akhir" | "raw">>({
     perspektif_bsc: "Learning & Growth",
@@ -235,6 +244,52 @@ export default function KpiClientComponent() {
     return { skor, skor_akhir };
   };
 
+  /**
+   * Sinkronkan realisasi baris custom (localStorage) dengan kalkulasi sistem terbaru.
+   * Sebelumnya realisasi ikut dibekukan saat bulan di-custom, sehingga bila custom dilakukan
+   * ketika data bulan itu belum masuk, realisasi tertahan di 0 selamanya.
+   * Definisi indikator (bobot, target, dll) tidak diubah; realisasi manual tetap dipertahankan.
+   */
+  const syncRowsWithSystem = (rows: KpiRow[], sysRows: KpiRow[]): KpiRow[] =>
+    rows.map((row) => {
+      const system = sysRows.find((r) => r.id === row.id);
+      if (!system) return row; // indikator tambahan tanpa kalkulasi sistem → realisasi manual
+      if (row.realisasi_manual === true) return row;
+
+      let useSystem = row.realisasi_manual === false;
+      if (row.realisasi_manual === undefined) {
+        // Data lama: nilai kosong/0 padahal sistem punya nilai → snapshot basi, pakai sistem.
+        // Nilai yang sama dengan sistem → aman ditandai otomatis.
+        const stale = (row.realisasi === null || row.realisasi === 0) && !!system.realisasi;
+        useSystem = stale || row.realisasi === system.realisasi;
+      }
+      if (!useSystem) return row; // data lama dengan nilai berbeda: anggap manual, jangan ditimpa
+
+      const realisasi = system.realisasi;
+      const { skor, skor_akhir } = calculateRowScore(
+        realisasi,
+        Number(row.target) || 0,
+        Number(row.cap) || 0,
+        Number(row.bobot) || 0,
+        row.polarity
+      );
+      return {
+        ...row,
+        realisasi,
+        skor,
+        skor_akhir,
+        nilai_akhir: skor_akhir,
+        realisasi_manual: false,
+        raw: system.raw,
+      };
+    });
+
+  const sumTotals = (rows: KpiRow[]) => ({
+    total_bobot: rows.reduce((sum, r) => sum + (Number(r.bobot) || 0), 0),
+    total_nilai_akhir:
+      Math.round(rows.reduce((sum, r) => sum + (Number(r.skor_akhir ?? r.skor) || 0), 0) * 100) / 100,
+  });
+
   // ——————————————————————————————
   // FETCH KPI DATA & APPLY CUSTOM
   // ——————————————————————————————
@@ -258,13 +313,11 @@ export default function KpiClientComponent() {
         try {
           const customRows: KpiRow[] = JSON.parse(saved);
           if (Array.isArray(customRows) && customRows.length > 0) {
-            const total_bobot = customRows.reduce((sum, r) => sum + (Number(r.bobot) || 0), 0);
-            const total_nilai_akhir = customRows.reduce((sum, r) => sum + (Number(r.skor_akhir ?? r.skor) || 0), 0);
+            const rows = syncRowsWithSystem(customRows, json.rows);
             setData({
               ...json,
-              rows: customRows,
-              total_bobot,
-              total_nilai_akhir,
+              rows,
+              ...sumTotals(rows),
             });
             setIsCustomized(true);
             return;
@@ -291,6 +344,7 @@ export default function KpiClientComponent() {
   // Open Edit Form
   const handleOpenEdit = (row: KpiRow) => {
     setEditingRow(row);
+    setRealisasiManual(row.realisasi_manual === true);
     setFormData({
       perspektif_bsc: row.perspektif_bsc,
       strategy: row.strategy || "",
@@ -331,6 +385,7 @@ export default function KpiClientComponent() {
           skor: newScore,
           skor_akhir: newSkorAkhir,
           nilai_akhir: newSkorAkhir,
+          realisasi_manual: realisasiManual,
         };
       }
       return r;
@@ -435,12 +490,14 @@ export default function KpiClientComponent() {
     }
 
     // Definisi indikator diambil dari bulan sumber, realisasi tetap milik bulan aktif:
-    // 1) realisasi baris yang sedang tampil (termasuk hasil edit manual), lalu
-    // 2) realisasi hasil kalkulasi sistem, selain itu kosong (diisi manual lewat Edit).
+    // realisasi manual bulan aktif dipertahankan, selain itu hasil kalkulasi sistem,
+    // dan kosong untuk indikator tanpa kalkulasi sistem (diisi manual lewat Edit).
     const newRows: KpiRow[] = sourceRows.map((src, idx) => {
       const current = data.rows.find((r) => r.id === src.id);
       const system = systemRows.find((r) => r.id === src.id);
-      const realisasi = current?.realisasi ?? system?.realisasi ?? null;
+      // Realisasi manual bulan aktif dipertahankan; selain itu ikut kalkulasi sistem terbaru.
+      const keepManual = !!current && (current.realisasi_manual === true || !system);
+      const realisasi = keepManual ? current!.realisasi : system?.realisasi ?? null;
       const { skor, skor_akhir } = calculateRowScore(
         realisasi,
         Number(src.target) || 0,
@@ -455,6 +512,7 @@ export default function KpiClientComponent() {
         skor,
         skor_akhir,
         nilai_akhir: skor_akhir,
+        realisasi_manual: keepManual ? current!.realisasi_manual : system ? false : undefined,
         raw: system?.raw ?? current?.raw,
       };
     });
@@ -1560,13 +1618,34 @@ export default function KpiClientComponent() {
                   type="number"
                   step="0.01"
                   value={formData.realisasi !== null ? formData.realisasi : ""}
-                  onChange={(e) => setFormData((prev) => ({
-                    ...prev,
-                    realisasi: e.target.value === "" ? null : parseFloat(e.target.value),
-                  }))}
+                  onChange={(e) => {
+                    setRealisasiManual(true);
+                    setFormData((prev) => ({
+                      ...prev,
+                      realisasi: e.target.value === "" ? null : parseFloat(e.target.value),
+                    }));
+                  }}
                   className="h-8 font-bold"
                   placeholder="0"
                 />
+                {(() => {
+                  const sys = editingRow ? systemRows.find((r) => r.id === editingRow.id) : undefined;
+                  if (!sys) return null;
+                  return realisasiManual ? (
+                    <button
+                      type="button"
+                      className="text-[11px] text-primary hover:underline"
+                      onClick={() => {
+                        setRealisasiManual(false);
+                        setFormData((prev) => ({ ...prev, realisasi: sys.realisasi }));
+                      }}
+                    >
+                      Manual · pakai nilai sistem ({sys.realisasi ?? "—"}%)
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">Otomatis dari data sistem</p>
+                  );
+                })()}
               </div>
 
               {/* Cap */}
