@@ -22,6 +22,7 @@ import {
   Pencil,
   Trash2,
   Plus,
+  LayoutTemplate,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -186,6 +187,13 @@ export default function KpiClientComponent() {
   const [editingRow, setEditingRow] = useState<KpiRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<KpiRow | null>(null);
   const [isCustomized, setIsCustomized] = useState(false);
+  // Baris hasil kalkulasi sistem (API) untuk bulan aktif — dipakai sebagai sumber realisasi
+  // saat menerapkan template dari bulan lain.
+  const [systemRows, setSystemRows] = useState<KpiRow[]>([]);
+
+  // Template dari bulan lain
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const [templateSource, setTemplateSource] = useState<string>("");
 
   // Form State for Edit Modal
   const [formData, setFormData] = useState<Omit<KpiRow, "id" | "no" | "skor" | "skor_akhir" | "nilai_akhir" | "raw">>({
@@ -241,6 +249,7 @@ export default function KpiClientComponent() {
       const res = await fetch(`/api/kpi?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP error ${res.status}`);
       const json: KpiApiResponse = await res.json();
+      setSystemRows(json.rows);
 
       // Check if user has customized rows in localStorage for this period
       const storageKey = `kpi_custom_rows_v4_${selectedMonth}`;
@@ -384,6 +393,90 @@ export default function KpiClientComponent() {
     await fetchData(true);
     toast.success("KPI berhasil dikembalikan ke kalkulasi default.");
   };
+
+  // ——————————————————————————————
+  // TEMPLATE DARI BULAN LAIN
+  // ——————————————————————————————
+  /** Baca indikator custom sebuah periode dari localStorage (null jika memakai default sistem). */
+  const readCustomRows = useCallback((period: string): KpiRow[] | null => {
+    if (typeof window === "undefined") return null;
+    const saved = localStorage.getItem(getStorageKey(period));
+    if (!saved) return null;
+    try {
+      const rows = JSON.parse(saved);
+      return Array.isArray(rows) && rows.length > 0 ? (rows as KpiRow[]) : null;
+    } catch {
+      return null;
+    }
+  }, [getStorageKey]);
+
+  /** Indikator template sebuah periode: custom bila ada, selain itu definisi default sistem. */
+  const getTemplateRows = (period: string): { rows: KpiRow[]; isCustom: boolean } => {
+    const custom = readCustomRows(period);
+    if (custom) return { rows: custom, isCustom: true };
+    // Definisi default sistem sama untuk semua bulan, ambil dari hasil API bulan aktif.
+    return { rows: systemRows, isCustom: false };
+  };
+
+  const handleOpenTemplate = () => {
+    const firstCustom = MONTH_OPTIONS.find(
+      (m) => m.value !== selectedMonth && readCustomRows(m.value)
+    );
+    setTemplateSource(firstCustom?.value ?? "");
+    setTemplateOpen(true);
+  };
+
+  const handleApplyTemplate = () => {
+    if (!data || !templateSource) return;
+    const { rows: sourceRows, isCustom } = getTemplateRows(templateSource);
+    if (sourceRows.length === 0) {
+      toast.error("Template bulan sumber tidak memiliki indikator.");
+      return;
+    }
+
+    // Definisi indikator diambil dari bulan sumber, realisasi tetap milik bulan aktif:
+    // 1) realisasi baris yang sedang tampil (termasuk hasil edit manual), lalu
+    // 2) realisasi hasil kalkulasi sistem, selain itu kosong (diisi manual lewat Edit).
+    const newRows: KpiRow[] = sourceRows.map((src, idx) => {
+      const current = data.rows.find((r) => r.id === src.id);
+      const system = systemRows.find((r) => r.id === src.id);
+      const realisasi = current?.realisasi ?? system?.realisasi ?? null;
+      const { skor, skor_akhir } = calculateRowScore(
+        realisasi,
+        Number(src.target) || 0,
+        Number(src.cap) || 0,
+        Number(src.bobot) || 0,
+        src.polarity
+      );
+      return {
+        ...src,
+        no: idx + 1,
+        realisasi,
+        skor,
+        skor_akhir,
+        nilai_akhir: skor_akhir,
+        raw: system?.raw ?? current?.raw,
+      };
+    });
+
+    const total_bobot = newRows.reduce((sum, r) => sum + (Number(r.bobot) || 0), 0);
+    const total_nilai_akhir =
+      Math.round(newRows.reduce((sum, r) => sum + (Number(r.skor_akhir) || 0), 0) * 100) / 100;
+
+    setData({ ...data, rows: newRows, total_bobot, total_nilai_akhir });
+    if (typeof window !== "undefined") {
+      localStorage.setItem(getStorageKey(selectedMonth), JSON.stringify(newRows));
+    }
+    setIsCustomized(true);
+    setTemplateOpen(false);
+    toast.success(
+      `Template ${isCustom ? "" : "default "}dari ${formatMonthPeriod(templateSource)} diterapkan ke ${formatMonthPeriod(selectedMonth)}.`
+    );
+  };
+
+  const templatePreview = templateSource ? getTemplateRows(templateSource) : null;
+  const templatePreviewBobot =
+    templatePreview?.rows.reduce((sum, r) => sum + (Number(r.bobot) || 0), 0) ?? 0;
 
   // ——————————————————————————————
   // NAVIGATION HELPERS
@@ -576,6 +669,17 @@ export default function KpiClientComponent() {
               <span>Reset Default</span>
             </Button>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleOpenTemplate}
+            disabled={loading || !data || selectedMonth === "all"}
+            className="flex items-center gap-1.5"
+            title="Gunakan indikator KPI dari bulan lain untuk bulan ini"
+          >
+            <LayoutTemplate className="h-4 w-4" />
+            <span>Pakai Template Bulan Lain</span>
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -1612,6 +1716,101 @@ export default function KpiClientComponent() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* ================================================================= */}
+      {/* 4. TEMPLATE DARI BULAN LAIN                                       */}
+      {/* ================================================================= */}
+      <Dialog open={templateOpen} onOpenChange={setTemplateOpen}>
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LayoutTemplate className="h-5 w-5 text-primary" />
+              <span>Pakai Template Bulan Lain</span>
+            </DialogTitle>
+            <DialogDescription>
+              Indikator KPI {formatMonthPeriod(selectedMonth)} akan diganti mengikuti bulan yang dipilih
+              (perspektif, KPI, bobot, polarity, cap, target, dll). Realisasi tetap memakai data{" "}
+              {formatMonthPeriod(selectedMonth)}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Bulan Sumber Template</Label>
+              <Select value={templateSource} onValueChange={setTemplateSource}>
+                <SelectTrigger className="h-9 text-sm">
+                  <SelectValue placeholder="Pilih bulan sumber" />
+                </SelectTrigger>
+                <SelectContent className="max-h-[300px]">
+                  {templateOpen &&
+                    MONTH_OPTIONS.filter((m) => m.value !== selectedMonth).map((m) => (
+                      <SelectItem key={m.value} value={m.value}>
+                        <span className="flex items-center gap-2">
+                          {m.label}
+                          {readCustomRows(m.value) ? (
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-amber-600 border-amber-500/30">
+                              Custom
+                            </Badge>
+                          ) : (
+                            <span className="text-[10px] text-muted-foreground">Default</span>
+                          )}
+                        </span>
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {templatePreview && (
+              <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-muted-foreground uppercase tracking-wide">
+                    Pratinjau Indikator
+                  </span>
+                  <span className="text-muted-foreground">
+                    {templatePreview.rows.length} indikator · Total bobot {templatePreviewBobot}%
+                  </span>
+                </div>
+                {!templatePreview.isCustom && (
+                  <p className="text-xs text-muted-foreground flex items-start gap-1.5">
+                    <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                    Bulan ini belum di-custom, sehingga memakai indikator default sistem.
+                  </p>
+                )}
+                <ol className="space-y-1 text-xs">
+                  {templatePreview.rows.map((r, idx) => (
+                    <li key={r.id} className="flex items-start justify-between gap-3">
+                      <span>
+                        <span className="text-muted-foreground">{idx + 1}.</span> {r.kpi}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground tabular-nums">
+                        {r.bobot}% · T {r.target}%
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+
+            {isCustomized && (
+              <p className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                Indikator custom {formatMonthPeriod(selectedMonth)} saat ini akan ditimpa. Realisasi yang
+                sudah diisi manual pada indikator yang sama tetap dipertahankan.
+              </p>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTemplateOpen(false)}>
+              Batal
+            </Button>
+            <Button onClick={handleApplyTemplate} disabled={!templateSource}>
+              Terapkan Template
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Content>
   );
 }
