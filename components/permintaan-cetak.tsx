@@ -2,14 +2,18 @@
 
 import { useState } from "react";
 import {
+  ArrowLeftRight,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Download,
   Loader2,
   Paperclip,
+  Pause,
   Pencil,
   Printer,
+  RotateCcw,
+  SkipForward,
   Star,
   Trash2,
 } from "lucide-react";
@@ -33,17 +37,35 @@ import { downloadFile } from "@/lib/permintaan-files";
 import { cn } from "@/lib/utils";
 import {
   CHECKLIST_REVIEW_DESIGN,
+  LANGKAH_CETAK,
+  META_TAHAP,
   TAHAP_CETAK,
+  TUJUAN_PINDAH,
+  labelPosisi,
   normalizeCetak,
+  posisiCetak,
+  ringkasPindah,
   ringkasSpesifikasi,
   tahapBerikutnya,
+  type CatatanTahap,
   type DataCetak,
   type FileCetak,
+  type MetaTahap,
+  type PosisiCetak,
   type SpesifikasiCetak,
+  type TahapCetak,
+  type TujuanPindah,
 } from "@/lib/permintaan-cetak";
 import type { PermintaanStatus, WorkflowAction } from "@/lib/permintaan-workflow";
 
-export type CetakDialogKind = "review" | "tahap" | "bast" | "spesifikasi" | null;
+export type CetakDialogKind =
+  | "review"
+  | "tahap"
+  | "bast"
+  | "spesifikasi"
+  | `pindah:${TujuanPindah}`
+  | `edit:${TahapCetak}`
+  | null;
 
 type RunAction = (
   action: WorkflowAction | "ubah_spesifikasi",
@@ -62,6 +84,142 @@ const fmtDateTime = (iso?: string | null) =>
       })
     : "-";
 
+// ===================== STEPPER =====================
+
+/**
+ * Stepper utama proyek cetak: Diajukan → Dikerjakan → Review Design → MR → PO → Cetak →
+ * Diterima → BAST. PIC / admin bisa klik langkah mana pun untuk maju atau mundur.
+ */
+export function CetakStepper({
+  status,
+  cetak: raw,
+  waktu,
+  revisionCount,
+  bisaPindah,
+  onPindah,
+}: {
+  status: PermintaanStatus;
+  cetak: unknown;
+  /** Waktu masuk langkah di luar tahapan cetak. */
+  waktu: { diajukan?: string | null; dikerjakan?: string | null; review?: string | null; revisi?: string | null; ditunda?: string | null };
+  revisionCount: number;
+  bisaPindah: boolean;
+  onPindah: (tujuan: TujuanPindah) => void;
+}) {
+  const cetak = normalizeCetak(raw);
+  const posisi = posisiCetak(status, cetak);
+  const currentIdx = posisi === "selesai" ? LANGKAH_CETAK.length : LANGKAH_CETAK.findIndex((l) => l.key === posisi);
+
+  const waktuLangkah = (key: PosisiCetak, idx: number): string | null | undefined => {
+    if (key === "diajukan") return waktu.diajukan;
+    if (key === "dikerjakan") return waktu.dikerjakan;
+    const rec = cetak.tahap?.[key as TahapCetak];
+    if (rec) return rec.at;
+    if (idx !== currentIdx) return null;
+    // Langkah aktif: waktu masuk = selesainya langkah sebelumnya
+    if (key === "review_design") return waktu.review;
+    return cetak.tahap?.[LANGKAH_CETAK[idx - 1]?.key as TahapCetak]?.at;
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="overflow-x-auto -mx-1 px-1 pb-1">
+        <ol className="grid grid-cols-8 gap-1 min-w-[640px]">
+          {LANGKAH_CETAK.map((step, idx) => {
+            const done = idx < currentIdx;
+            const active = idx === currentIdx;
+            const rec = cetak.tahap?.[step.key as TahapCetak];
+            const lewat = done && !!rec?.dilewati;
+            const isRevision = active && status === "REVISION";
+            const isPaused = active && status === "PENDING";
+            const bisaKlik =
+              bisaPindah && !active && (TUJUAN_PINDAH as string[]).includes(step.key);
+            const at = isRevision ? waktu.revisi : isPaused ? waktu.ditunda : waktuLangkah(step.key, idx);
+            const pelaku = step.key in META_TAHAP ? META_TAHAP[step.key as TahapCetak].pelaku : null;
+
+            const bulat = (
+              <div
+                className={cn(
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 text-xs font-semibold transition",
+                  done && !lewat && "border-primary bg-primary text-primary-foreground",
+                  lewat && "border-dashed border-primary/60 bg-primary/10 text-primary",
+                  active && !isRevision && !isPaused && "border-primary text-primary ring-4 ring-primary/15",
+                  isRevision && "border-rose-500 text-rose-600 ring-4 ring-rose-500/15",
+                  isPaused && "border-slate-500 text-slate-600 dark:text-slate-300 ring-4 ring-slate-500/15",
+                  !done && !active && "border-border text-muted-foreground",
+                  bisaKlik && "group-hover:ring-4 group-hover:ring-primary/20 group-hover:border-primary",
+                )}
+              >
+                {lewat ? (
+                  <SkipForward className="h-3.5 w-3.5" />
+                ) : done ? (
+                  <Check className="h-4 w-4" />
+                ) : isRevision ? (
+                  <RotateCcw className="h-4 w-4" />
+                ) : isPaused ? (
+                  <Pause className="h-4 w-4" />
+                ) : (
+                  idx + 1
+                )}
+              </div>
+            );
+
+            const isi = (
+              <>
+                <div className="flex w-full items-center">
+                  <div className={cn("h-0.5 flex-1", idx === 0 ? "invisible" : done || active ? "bg-primary" : "bg-border")} />
+                  {bulat}
+                  <div
+                    className={cn(
+                      "h-0.5 flex-1",
+                      idx === LANGKAH_CETAK.length - 1 ? "invisible" : done ? "bg-primary" : "bg-border",
+                    )}
+                  />
+                </div>
+                <span
+                  className={cn(
+                    "text-xs font-medium leading-tight",
+                    !done && !active && "text-muted-foreground",
+                    bisaKlik && "group-hover:text-primary group-hover:underline underline-offset-2",
+                  )}
+                >
+                  {isPaused ? "Ditunda" : isRevision ? `Revisi ke-${revisionCount}` : step.label}
+                </span>
+                <span className="text-[10px] text-muted-foreground leading-tight">
+                  {lewat ? "dilewati" : (done || active) && at ? fmtDateTime(at) : pelaku === "peminta" && !done ? "oleh peminta" : ""}
+                </span>
+              </>
+            );
+
+            return (
+              <li key={step.key} className="flex flex-col items-center text-center">
+                {bisaKlik ? (
+                  <button
+                    type="button"
+                    onClick={() => onPindah(step.key as TujuanPindah)}
+                    className="group flex w-full flex-col items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                    title={`${idx < currentIdx ? "Kembali" : "Lanjut"} ke ${labelPosisi(step.key)}`}
+                  >
+                    {isi}
+                  </button>
+                ) : (
+                  <div className="flex w-full flex-col items-center gap-1.5">{isi}</div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      {bisaPindah && (
+        <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <ArrowLeftRight className="h-3 w-3" />
+          Klik salah satu tahap untuk memindahkan proses, maju atau mundur.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ===================== TRACKER =====================
 
 export function CetakTracker({
@@ -69,6 +227,7 @@ export function CetakTracker({
   cetak: raw,
   canAct,
   canEditSpesifikasi,
+  canEditTahap,
   onOpen,
 }: {
   status: PermintaanStatus;
@@ -76,6 +235,8 @@ export function CetakTracker({
   /** Aksi yang tersedia untuk tahap berikutnya bagi pengguna ini. */
   canAct: boolean;
   canEditSpesifikasi: boolean;
+  /** PIC / admin boleh melengkapi data tahap tim Design yang sudah lewat. */
+  canEditTahap: boolean;
   onOpen: (kind: CetakDialogKind) => void;
 }) {
   const cetak = normalizeCetak(raw);
@@ -124,17 +285,19 @@ export function CetakTracker({
         {TAHAP_CETAK.map((t, idx) => {
           const rec = cetak.tahap?.[t.key];
           const isNext = next?.key === t.key && aktif;
+          const lewat = !!rec?.dilewati;
           return (
             <li key={t.key} className="relative">
               <span
                 className={cn(
                   "absolute -left-[37px] top-0 flex h-6 w-6 items-center justify-center rounded-full border-2 bg-card text-[11px] font-semibold",
-                  rec && "border-cyan-600 bg-cyan-600 text-white",
+                  rec && !lewat && "border-cyan-600 bg-cyan-600 text-white",
+                  lewat && "border-dashed border-cyan-600/60 bg-cyan-500/10 text-cyan-700 dark:text-cyan-400",
                   isNext && "border-cyan-600 text-cyan-700 dark:text-cyan-400 ring-4 ring-cyan-500/15",
                   !rec && !isNext && "border-border text-muted-foreground",
                 )}
               >
-                {rec ? <Check className="h-3.5 w-3.5" /> : idx + 1}
+                {lewat ? <SkipForward className="h-3 w-3" /> : rec ? <Check className="h-3.5 w-3.5" /> : idx + 1}
               </span>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -143,9 +306,19 @@ export function CetakTracker({
                     <span className="ml-2 text-[11px] font-normal text-muted-foreground">
                       oleh {t.pelaku === "peminta" ? "peminta" : "tim Design"}
                     </span>
+                    {lewat && (
+                      <span className="ml-2 rounded border border-dashed border-amber-500/50 px-1.5 py-px text-[10px] font-normal text-amber-700 dark:text-amber-400">
+                        dilewati
+                      </span>
+                    )}
                   </p>
                   {!rec && <p className="text-xs text-muted-foreground">{t.deskripsi}</p>}
                 </div>
+                {rec && canEditTahap && t.pelaku === "pic" && (
+                  <Button size="sm" variant="ghost" className="h-7" onClick={() => onOpen(`edit:${t.key}`)}>
+                    <Pencil className="mr-1.5 h-3.5 w-3.5" /> {lewat ? "Lengkapi" : "Ubah"}
+                  </Button>
+                )}
                 {isNext && canAct && (
                   <Button
                     size="sm"
@@ -160,7 +333,8 @@ export function CetakTracker({
               {rec && (
                 <div className="mt-1 space-y-1 text-xs">
                   <p className="text-muted-foreground">
-                    {fmtDateTime(rec.at)} · {rec.by_name}
+                    {fmtDateTime(rec.at)} · {lewat ? `dilewati oleh ${rec.by_name}` : rec.by_name}
+                    {rec.diubah_at && ` · diubah ${fmtDateTime(rec.diubah_at)} oleh ${rec.diubah_oleh}`}
                   </p>
                   {rec.referensi && (
                     <p>
@@ -205,6 +379,7 @@ export function CetakDialogs({
   open,
   onOpenChange,
   permintaanId,
+  status,
   cetak: raw,
   isOwner,
   isSubmitting,
@@ -213,6 +388,7 @@ export function CetakDialogs({
   open: CetakDialogKind;
   onOpenChange: (kind: CetakDialogKind) => void;
   permintaanId: string;
+  status: PermintaanStatus;
   cetak: unknown;
   isOwner: boolean;
   isSubmitting: boolean;
@@ -221,7 +397,10 @@ export function CetakDialogs({
   const cetak = normalizeCetak(raw);
   const close = () => onOpenChange(null);
   // Remount isi dialog setiap dibuka agar isian lama tidak tertinggal
-  const key = `${open}-${tahapBerikutnya(cetak)?.key}`;
+  const next = tahapBerikutnya(cetak);
+  const key = `${open}-${next?.key}`;
+  const tujuanPindah = open?.startsWith("pindah:") ? (open.slice(7) as TujuanPindah) : null;
+  const tahapEdit = open?.startsWith("edit:") ? META_TAHAP[open.slice(5) as TahapCetak] : null;
 
   return (
     <Dialog open={!!open} onOpenChange={(o) => !o && close()}>
@@ -229,8 +408,39 @@ export function CetakDialogs({
         {open === "review" && (
           <ReviewDesignForm key={key} cetak={cetak} isSubmitting={isSubmitting} runAction={runAction} onDone={close} />
         )}
-        {open === "tahap" && (
-          <TahapForm key={key} permintaanId={permintaanId} cetak={cetak} isSubmitting={isSubmitting} runAction={runAction} onDone={close} />
+        {open === "tahap" && next?.pelaku === "pic" && (
+          <TahapForm
+            key={key}
+            permintaanId={permintaanId}
+            tahap={next}
+            awal={cetak.arsip?.[next.key]}
+            isSubmitting={isSubmitting}
+            runAction={runAction}
+            onDone={close}
+          />
+        )}
+        {tahapEdit && cetak.tahap?.[tahapEdit.key] && (
+          <TahapForm
+            key={key}
+            permintaanId={permintaanId}
+            tahap={tahapEdit}
+            awal={cetak.tahap[tahapEdit.key]}
+            edit
+            isSubmitting={isSubmitting}
+            runAction={runAction}
+            onDone={close}
+          />
+        )}
+        {tujuanPindah && (
+          <PindahForm
+            key={key}
+            status={status}
+            cetak={cetak}
+            tujuan={tujuanPindah}
+            isSubmitting={isSubmitting}
+            runAction={runAction}
+            onDone={close}
+          />
         )}
         {open === "bast" && (
           <BastForm key={key} permintaanId={permintaanId} isOwner={isOwner} isSubmitting={isSubmitting} runAction={runAction} onDone={close} />
@@ -333,8 +543,8 @@ function ReviewDesignForm({
   );
 }
 
-function useUploadCetak(permintaanId: string) {
-  const [files, setFiles] = useState<FileCetak[]>([]);
+function useUploadCetak(permintaanId: string, awal: FileCetak[] = []) {
+  const [files, setFiles] = useState<FileCetak[]>(awal);
   const [uploading, setUploading] = useState(false);
 
   const upload = async (list: File[]) => {
@@ -380,48 +590,59 @@ function FileList({ files, onRemove }: { files: FileCetak[]; onRemove: (idx: num
 
 function TahapForm({
   permintaanId,
-  cetak,
+  tahap,
+  awal,
+  edit = false,
   isSubmitting,
   runAction,
   onDone,
 }: {
   permintaanId: string;
-  cetak: DataCetak;
+  tahap: MetaTahap;
+  /** Isian awal: data tahap ini (mode edit) atau arsip saat tahap pernah dibatalkan. */
+  awal?: CatatanTahap;
+  /** Ubah / lengkapi tahap yang sudah lewat, bukan menyelesaikan tahap berikutnya. */
+  edit?: boolean;
   isSubmitting: boolean;
   runAction: RunAction;
   onDone: () => void;
 }) {
-  const next = tahapBerikutnya(cetak);
-  const [referensi, setReferensi] = useState("");
-  const [note, setNote] = useState("");
-  const { files, uploading, upload, remove } = useUploadCetak(permintaanId);
-
-  if (!next || next.pelaku !== "pic") return null;
+  const [referensi, setReferensi] = useState(awal?.referensi ?? "");
+  const [note, setNote] = useState(awal?.catatan ?? "");
+  const { files, uploading, upload, remove } = useUploadCetak(permintaanId, awal?.files ?? []);
+  const dariArsip = !edit && !!awal;
 
   const submit = async () => {
-    if (next.referensiWajib && !referensi.trim()) {
-      toast.warning(`${next.referensiLabel} wajib diisi.`);
+    if (!edit && tahap.referensiWajib && !referensi.trim()) {
+      toast.warning(`${tahap.referensiLabel} wajib diisi.`);
       return;
     }
-    const ok = await runAction(
-      "tahap_cetak",
-      { tahap: next.key, referensi, note, files },
-      `${next.label} dicatat.`,
-    );
+    const ok = edit
+      ? await runAction("ubah_tahap_cetak", { tahap: tahap.key, referensi, note, files }, `Data ${tahap.label} disimpan.`)
+      : await runAction("tahap_cetak", { tahap: tahap.key, referensi, note, files }, `${tahap.label} dicatat.`);
     if (ok) onDone();
   };
 
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{next.label}</DialogTitle>
-        <DialogDescription>{next.deskripsi} Peminta akan diberi notifikasi.</DialogDescription>
+        <DialogTitle>{edit ? `${awal?.dilewati ? "Lengkapi" : "Ubah"} ${tahap.label}` : tahap.label}</DialogTitle>
+        <DialogDescription>
+          {edit
+            ? "Perbarui data tahap ini. Posisi tahapan tidak berubah."
+            : `${tahap.deskripsi} Peminta akan diberi notifikasi.`}
+        </DialogDescription>
       </DialogHeader>
-      {next.referensiLabel && (
+      {dariArsip && (
+        <p className="rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-800 dark:text-cyan-300">
+          Terisi dari data sebelumnya ({fmtDateTime(awal?.at)}). Periksa & ubah bila perlu.
+        </p>
+      )}
+      {tahap.referensiLabel && (
         <div className="space-y-1.5">
           <Label htmlFor="cetak-ref">
-            {next.referensiLabel}
-            {!next.referensiWajib && <span className="text-muted-foreground font-normal"> (opsional)</span>}
+            {tahap.referensiLabel}
+            {(edit || !tahap.referensiWajib) && <span className="text-muted-foreground font-normal"> (opsional)</span>}
           </Label>
           <Input id="cetak-ref" value={referensi} onChange={(e) => setReferensi(e.target.value)} />
         </div>
@@ -436,7 +657,7 @@ function TahapForm({
           onFiles={upload}
           loading={uploading}
           paste={false}
-          hint={next.key === "diterima_tim" ? "contoh: foto hasil cetak" : "contoh: dokumen MR/PO"}
+          hint={tahap.key === "diterima_tim" ? "contoh: foto hasil cetak" : "contoh: dokumen MR/PO"}
         />
         <FileList files={files} onRemove={remove} />
       </div>
@@ -445,7 +666,105 @@ function TahapForm({
           Batal
         </Button>
         <SubmitButton loading={isSubmitting || uploading} onClick={submit}>
-          {next.tombol}
+          {edit ? "Simpan" : tahap.tombol}
+        </SubmitButton>
+      </DialogFooter>
+    </>
+  );
+}
+
+function PindahForm({
+  status,
+  cetak,
+  tujuan,
+  isSubmitting,
+  runAction,
+  onDone,
+}: {
+  status: PermintaanStatus;
+  cetak: DataCetak;
+  tujuan: TujuanPindah;
+  isSubmitting: boolean;
+  runAction: RunAction;
+  onDone: () => void;
+}) {
+  const [note, setNote] = useState("");
+  const efek = ringkasPindah(status, cetak, tujuan);
+  const label = labelPosisi(tujuan);
+  const maju = efek.arah === "maju";
+  const lewatiReview = efek.dilewati.some((t) => t.key === "review_design");
+
+  const submit = async () => {
+    const ok = await runAction(
+      "pindah_tahap_cetak",
+      { tujuan, note },
+      `Tahapan dipindah ke ${label}.`,
+    );
+    if (ok) onDone();
+  };
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2">
+          {maju ? <SkipForward className="h-5 w-5" /> : <RotateCcw className="h-5 w-5" />}
+          {maju ? "Lanjut" : "Kembali"} ke {label}?
+        </DialogTitle>
+        <DialogDescription>
+          Dari <b>{labelPosisi(efek.dari)}</b> ke <b>{label}</b>. Peminta akan diberi notifikasi dan
+          perpindahan dicatat di diskusi.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="space-y-2 text-sm">
+        {tujuan === "dikerjakan" && (
+          <p className="rounded-md bg-muted/50 px-3 py-2">Status kembali ke <b>Sedang Dikerjakan</b>.</p>
+        )}
+        {tujuan === "review_design" && (
+          <p className="rounded-md bg-muted/50 px-3 py-2">
+            Peminta diminta mengecek & menyetujui desain lagi sebelum dicetak.
+          </p>
+        )}
+        {efek.dilewati.length > 0 && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-800 dark:text-amber-300">
+            <p>
+              Ditandai <b>dilewati</b>: {efek.dilewati.map((t) => t.label).join(", ")}.
+            </p>
+            <p className="text-xs mt-1">
+              {lewatiReview && "Review Design oleh peminta ikut dilewati. "}
+              Nomor MR / PO dan data lain bisa dilengkapi nanti lewat tombol “Lengkapi” di kartu Tahapan Cetak.
+            </p>
+          </div>
+        )}
+        {efek.dibatalkan.length > 0 && (
+          <div className="rounded-md border px-3 py-2">
+            <p>
+              Dibuka ulang: {efek.dibatalkan.map((t) => t.label).join(", ")}.
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Data yang sudah diisi (nomor MR/PO, lampiran, catatan) tetap disimpan dan otomatis terisi
+              lagi saat tahap tersebut dikerjakan ulang.
+              {efek.dibatalkan.some((t) => t.key === "review_design") &&
+                " Persetujuan Review Design peminta perlu diulang."}
+            </p>
+          </div>
+        )}
+      </div>
+
+      <Label htmlFor="pindah-note">Catatan (opsional)</Label>
+      <Textarea
+        id="pindah-note"
+        rows={3}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder={maju ? "Contoh: MR sudah diajukan via email, nomor menyusul." : "Contoh: PO dibatalkan, ganti vendor."}
+      />
+      <DialogFooter>
+        <Button variant="ghost" onClick={onDone}>
+          Batal
+        </Button>
+        <SubmitButton loading={isSubmitting} onClick={submit}>
+          {maju ? "Lanjutkan" : "Kembalikan"} ke {label}
         </SubmitButton>
       </DialogFooter>
     </>

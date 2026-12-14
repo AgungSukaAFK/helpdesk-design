@@ -4,6 +4,10 @@
 //   CETAK: Proses MR → Proses PO → Proses Cetak → Diterima Tim Design   (PIC / admin)
 //   CETAK ──bast (peminta / admin)──▶ DONE
 //
+// PIC / admin juga bisa memindahkan tiket ke tahap mana pun (maju atau mundur) lewat
+// `pindahkanTahap`. Tahap yang dilompati ditandai `dilewati`; data tahap yang
+// dibatalkan saat mundur disimpan di `arsip` untuk mengisi ulang form-nya nanti.
+//
 // Data tiap tahap disimpan di kolom jsonb `permintaan.cetak`.
 
 export const PROJECT_CETAK = "Cetak";
@@ -33,6 +37,11 @@ export interface CatatanTahap {
   catatan?: string | null;
   files?: FileCetak[];
   checklist?: string[];
+  /** Tahap dilompati PIC tanpa diisi (bisa dilengkapi belakangan). */
+  dilewati?: boolean;
+  /** Terakhir dilengkapi / diubah lewat `ubah_tahap_cetak`. */
+  diubah_at?: string;
+  diubah_oleh?: string;
 }
 
 export interface SpesifikasiCetak {
@@ -45,6 +54,8 @@ export interface SpesifikasiCetak {
 export interface DataCetak {
   spesifikasi?: SpesifikasiCetak;
   tahap?: Partial<Record<TahapCetak, CatatanTahap>>;
+  /** Data tahap yang dibatalkan saat mundur; dipakai untuk mengisi ulang form tahap itu. */
+  arsip?: Partial<Record<TahapCetak, CatatanTahap>>;
 }
 
 export interface MetaTahap {
@@ -127,7 +138,7 @@ export const CHECKLIST_REVIEW_DESIGN = [
 export function normalizeCetak(raw: unknown): DataCetak {
   if (!raw || typeof raw !== "object") return { tahap: {} };
   const c = raw as DataCetak;
-  return { spesifikasi: c.spesifikasi ?? {}, tahap: c.tahap ?? {} };
+  return { spesifikasi: c.spesifikasi ?? {}, tahap: c.tahap ?? {}, arsip: c.arsip ?? {} };
 }
 
 /** Tahap berikutnya yang belum selesai, atau null jika semua sudah. */
@@ -156,4 +167,129 @@ export function ringkasSpesifikasi(s?: SpesifikasiCetak | null) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+// ===================== POSISI & PINDAH TAHAP =====================
+
+/** Langkah di stepper proyek cetak, dari pengajuan sampai selesai. */
+export type PosisiCetak = "diajukan" | "dikerjakan" | TahapCetak | "selesai";
+
+export const LANGKAH_CETAK: { key: PosisiCetak; label: string }[] = [
+  { key: "diajukan", label: "Diajukan" },
+  { key: "dikerjakan", label: "Dikerjakan" },
+  { key: "review_design", label: "Review Design" },
+  { key: "proses_mr", label: "MR" },
+  { key: "proses_po", label: "PO" },
+  { key: "proses_cetak", label: "Cetak" },
+  { key: "diterima_tim", label: "Diterima" },
+  { key: "bast", label: "BAST" },
+];
+
+/** Tujuan yang bisa dipilih PIC / admin saat memindahkan tahap. */
+export type TujuanPindah = Exclude<PosisiCetak, "diajukan" | "selesai">;
+
+export const TUJUAN_PINDAH: TujuanPindah[] = [
+  "dikerjakan",
+  "review_design",
+  "proses_mr",
+  "proses_po",
+  "proses_cetak",
+  "diterima_tim",
+  "bast",
+];
+
+export const isTujuanPindah = (v: unknown): v is TujuanPindah =>
+  typeof v === "string" && (TUJUAN_PINDAH as string[]).includes(v);
+
+const urutan = (p: PosisiCetak) => (p === "selesai" ? LANGKAH_CETAK.length : LANGKAH_CETAK.findIndex((l) => l.key === p));
+
+export const labelPosisi = (p: PosisiCetak) =>
+  p === "selesai" ? "Selesai" : META_TAHAP[p as TahapCetak]?.label ?? LANGKAH_CETAK.find((l) => l.key === p)?.label ?? p;
+
+/** Langkah yang sedang berjalan untuk status & data cetak ini. */
+export function posisiCetak(status: string, cetak: unknown): PosisiCetak {
+  switch ((status || "").toUpperCase()) {
+    case "TO DO":
+      return "diajukan";
+    case "PROGRESS":
+    case "REVISION":
+    case "PENDING":
+      return "dikerjakan";
+    case "REVIEW":
+      return "review_design";
+    case "CETAK":
+      return tahapBerikutnya(cetak)?.key ?? "bast";
+    case "DONE":
+      return "selesai";
+    default:
+      return "diajukan";
+  }
+}
+
+/** Status tiket setelah dipindah ke tujuan ini. */
+export function statusUntukTujuan(tujuan: TujuanPindah): "PROGRESS" | "REVIEW" | "CETAK" {
+  return tujuan === "dikerjakan" ? "PROGRESS" : tujuan === "review_design" ? "REVIEW" : "CETAK";
+}
+
+/** Ringkasan efek pindah tahap, untuk dialog konfirmasi & pesan sistem. */
+export function ringkasPindah(status: string, cetak: unknown, tujuan: TujuanPindah) {
+  const dari = posisiCetak(status, cetak);
+  const arah: "maju" | "mundur" = urutan(tujuan) > urutan(dari) ? "maju" : "mundur";
+  const { tahap } = normalizeCetak(cetak);
+  const iTujuan = tujuan === "dikerjakan" ? 0 : TAHAP_CETAK.findIndex((t) => t.key === tujuan);
+  return {
+    dari,
+    arah,
+    /** Tahap sebelum tujuan yang belum selesai: akan ditandai dilewati. */
+    dilewati: TAHAP_CETAK.filter((t, i) => i < iTujuan && !tahap?.[t.key]),
+    /** Tahap mulai tujuan yang sudah selesai: kembali jadi belum selesai. */
+    dibatalkan: TAHAP_CETAK.filter((t, i) => i >= iTujuan && !!tahap?.[t.key]),
+  };
+}
+
+/**
+ * Pindahkan tahapan cetak sehingga `tujuan` menjadi tahap yang sedang berjalan.
+ * - Tahap sebelum tujuan yang belum selesai: dipulihkan dari arsip, atau ditandai dilewati.
+ * - Tahap mulai tujuan yang sudah selesai: dipindah ke arsip (Review Design & BAST tidak
+ *   diarsipkan: persetujuan peminta tidak boleh "hidup lagi" untuk desain yang mungkin berubah).
+ */
+export function pindahkanTahap(
+  raw: unknown,
+  tujuan: TujuanPindah,
+  catatLewati: () => CatatanTahap,
+): DataCetak {
+  const c = normalizeCetak(raw);
+  const tahap = { ...c.tahap };
+  const arsip = { ...c.arsip };
+  const iTujuan = tujuan === "dikerjakan" ? 0 : TAHAP_CETAK.findIndex((t) => t.key === tujuan);
+
+  TAHAP_CETAK.forEach((t, i) => {
+    const bisaArsip = t.pelaku === "pic";
+    if (i < iTujuan) {
+      if (!tahap[t.key]) {
+        tahap[t.key] = (bisaArsip && arsip[t.key]) || { ...catatLewati(), dilewati: true };
+      }
+      delete arsip[t.key];
+    } else if (tahap[t.key]) {
+      // Tahap yang dilewati tanpa diisi tidak punya data untuk diisi ulang
+      if (bisaArsip && !tahap[t.key]?.dilewati) arsip[t.key] = tahap[t.key];
+      delete tahap[t.key];
+    }
+  });
+  return { ...c, tahap, arsip };
+}
+
+/** Catat tahap `key` selesai dan buang arsip lamanya. */
+export function selesaikanTahap(raw: unknown, key: TahapCetak, rec: CatatanTahap): DataCetak {
+  const c = normalizeCetak(raw);
+  const arsip = { ...c.arsip };
+  delete arsip[key];
+  return { ...c, tahap: { ...c.tahap, [key]: rec }, arsip };
+}
+
+/** Saat revisi: semua tahap kembali ke awal, data tahap tim Design diarsipkan. */
+export function resetTahap(raw: unknown): DataCetak {
+  return pindahkanTahap(raw, "dikerjakan", () => {
+    throw new Error("tidak ada tahap yang dilewati");
+  });
 }

@@ -9,6 +9,8 @@
 //
 //   Proyek Cetak (lihat lib/permintaan-cetak.ts):
 //   REVIEW ──setujui_cetak──▶ CETAK ──tahap_cetak (MR, PO, Cetak, Diterima)──▶ CETAK ──bast──▶ DONE
+//   PIC / admin: pindah_tahap_cetak ke Dikerjakan / Review Design / MR / PO / Cetak / Diterima / BAST
+//   (maju atau mundur), ubah_tahap_cetak untuk melengkapi data tahap yang sudah lewat.
 
 import { bisaRevisiSaatCetak, isProyekCetak, tahapBerikutnya } from "@/lib/permintaan-cetak";
 
@@ -104,6 +106,8 @@ export type WorkflowAction =
   | "setujui_cetak"
   | "tahap_cetak"
   | "bast"
+  | "pindah_tahap_cetak"
+  | "ubah_tahap_cetak"
   | "ubah_spesifikasi"
   | "ubah_status";
 
@@ -148,6 +152,11 @@ export function allowedActions(t: Ticket, a: Actor): WorkflowAction[] {
     const pic = a.role === "admin" || (a.role === "designer" && isPic(t, a));
     if (next?.pelaku === "pic" && pic) actions.push("tahap_cetak");
     if (next?.key === "bast" && (isRequester(t, a) || a.role === "admin")) actions.push("bast");
+  }
+  if (cetak && t.admin && (a.role === "admin" || (a.role === "designer" && isPic(t, a)))) {
+    // Bebas maju / mundur selama tiket masih berjalan (bukan antre, ditunda, atau selesai)
+    if (["PROGRESS", "REVISION", "REVIEW", "CETAK"].includes(status)) actions.push("pindah_tahap_cetak");
+    if (status === "CETAK" || status === "DONE") actions.push("ubah_tahap_cetak");
   }
   // Spesifikasi cetak terkunci setelah Review Design disetujui
   if (cetak && tahapBerikutnya(t.cetak)?.key === "review_design" && status !== "DONE") {

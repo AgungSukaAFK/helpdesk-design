@@ -88,8 +88,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { downloadFile } from "@/lib/permintaan-files";
 import { DokumenTerkait } from "@/components/dokumen-desain/dokumen-terkait";
 import { BastTerkait } from "@/components/bast/bast-terkait";
-import { CetakDialogs, CetakTracker, type CetakDialogKind } from "@/components/permintaan-cetak";
-import { isProyekCetak, normalizeCetak, tahapBerikutnya, type DataCetak } from "@/lib/permintaan-cetak";
+import { CetakDialogs, CetakStepper, CetakTracker, type CetakDialogKind } from "@/components/permintaan-cetak";
+import { isProyekCetak, tahapBerikutnya, type DataCetak } from "@/lib/permintaan-cetak";
 
 // --- TIPE DATA ---
 
@@ -645,6 +645,7 @@ export default function DetailPermintaanPage() {
           open={cetakDialog}
           onOpenChange={setCetakDialog}
           permintaanId={id}
+          status={status}
           cetak={data.cetak}
           isOwner={isOwner}
           isSubmitting={isSubmitting}
@@ -874,7 +875,24 @@ export default function DetailPermintaanPage() {
             <StatusBadge status={status} />
           </div>
 
-          <WorkflowStepper status={status} data={data} cetak={proyekCetak} />
+          {proyekCetak ? (
+            <CetakStepper
+              status={status}
+              cetak={data.cetak}
+              waktu={{
+                diajukan: data.created_at,
+                dikerjakan: data.progress_at,
+                review: data.review_at,
+                revisi: data.revision_at,
+                ditunda: pauseEntry?.created_at,
+              }}
+              revisionCount={revisionCount}
+              bisaPindah={actions.includes("pindah_tahap_cetak")}
+              onPindah={(tujuan) => setCetakDialog(`pindah:${tujuan}`)}
+            />
+          ) : (
+            <WorkflowStepper status={status} data={data} />
+          )}
 
           <WorkTimer status={status} riwayat={riwayat} />
         </div>
@@ -906,6 +924,7 @@ export default function DetailPermintaanPage() {
             cetak={data.cetak}
             canAct={canActCetak}
             canEditSpesifikasi={actions.includes("ubah_spesifikasi")}
+            canEditTahap={actions.includes("ubah_tahap_cetak")}
             onOpen={setCetakDialog}
           />
         )}
@@ -1298,22 +1317,14 @@ const STEPS_DASAR: Step[] = [
   { key: "DONE", title: "Selesai", at: (d) => d.done_at },
 ];
 
-const STEPS_CETAK: Step[] = [
-  ...STEPS_DASAR.slice(0, 3),
-  { key: "CETAK", title: "Proses Cetak", at: (d) => normalizeCetak(d.cetak).tahap?.review_design?.at },
-  STEPS_DASAR[3],
-];
-
 function WorkflowStepper({
   status,
   data,
-  cetak,
 }: {
   status: PermintaanStatus;
   data: PermintaanDetail;
-  cetak: boolean;
 }) {
-  const STEPS = cetak ? STEPS_CETAK : STEPS_DASAR;
+  const STEPS = STEPS_DASAR;
   // REVISION & PENDING berada di tahap "Dikerjakan" (desainer memperbaiki / menunda)
   const currentIdx =
     status === "REVISION" || status === "PENDING"
@@ -1324,7 +1335,7 @@ function WorkflowStepper({
   const pausedAt = status === "PENDING" ? riwayat[riwayat.length - 1]?.created_at : null;
 
   return (
-    <ol className={cn("grid gap-2", cetak ? "grid-cols-5" : "grid-cols-4")}>
+    <ol className="grid grid-cols-4 gap-2">
       {STEPS.map((step, idx) => {
         const done = idx < currentIdx || status === "DONE";
         const active = idx === currentIdx && status !== "DONE";

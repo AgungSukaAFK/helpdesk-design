@@ -11,8 +11,16 @@ import {
 } from "@/lib/permintaan-workflow";
 import {
   CHECKLIST_REVIEW_DESIGN,
+  META_TAHAP,
+  isTujuanPindah,
+  labelPosisi,
   normalizeCetak,
+  pindahkanTahap,
+  resetTahap,
+  ringkasPindah,
   ringkasSpesifikasi,
+  selesaikanTahap,
+  statusUntukTujuan,
   tahapBerikutnya,
   type CatatanTahap,
   type FileCetak,
@@ -139,8 +147,9 @@ export async function POST(
         updates.rating = null;
         updates.review = null;
         // Desain berubah: tahapan cetak harus diulang dari Review Design
+        // (data MR/PO dsb. diarsipkan untuk mengisi ulang form-nya nanti)
         if (Object.keys(cetak.tahap ?? {}).length > 0) {
-          updates.cetak = { ...cetak, tahap: {} };
+          updates.cetak = resetTahap(cetak);
         }
         notifyTarget = ticket.admin;
         notifyTitle = "Permintaan Revisi";
@@ -176,10 +185,11 @@ export async function POST(
           );
         }
         updates.status = "CETAK";
-        updates.cetak = {
-          ...cetak,
-          tahap: { review_design: catatTahap({ checklist: CHECKLIST_REVIEW_DESIGN }) },
-        };
+        updates.cetak = selesaikanTahap(
+          resetTahap(cetak),
+          "review_design",
+          catatTahap({ checklist: CHECKLIST_REVIEW_DESIGN }),
+        );
         notifyTarget = ticket.admin;
         notifyTitle = "Desain Disetujui untuk Dicetak";
         notifyMessage = `${actorName} menyetujui desain "${ticket.judul}". Lanjutkan proses MR.`;
@@ -199,13 +209,11 @@ export async function POST(
         if (next.referensiWajib && !referensi) {
           return NextResponse.json({ error: `${next.referensiLabel} wajib diisi` }, { status: 400 });
         }
-        updates.cetak = {
-          ...cetak,
-          tahap: {
-            ...cetak.tahap,
-            [next.key]: catatTahap({ referensi: referensi || null, files: bersihkanFiles(body.files) }),
-          },
-        };
+        updates.cetak = selesaikanTahap(
+          cetak,
+          next.key,
+          catatTahap({ referensi: referensi || null, files: bersihkanFiles(body.files) }),
+        );
         const sesudahnya = tahapBerikutnya(updates.cetak);
         notifyTarget = ticket.requester;
         if (sesudahnya?.key === "bast") {
@@ -229,17 +237,79 @@ export async function POST(
         updates.status = "DONE";
         if (rating >= 1 && rating <= 5) updates.rating = rating;
         if (typeof body.review === "string") updates.review = body.review.trim() || null;
-        updates.cetak = {
-          ...cetak,
-          tahap: {
-            ...cetak.tahap,
-            bast: catatTahap({ referensi: referensi || null, files: bersihkanFiles(body.files) }),
-          },
-        };
+        updates.cetak = selesaikanTahap(
+          cetak,
+          "bast",
+          catatTahap({ referensi: referensi || null, files: bersihkanFiles(body.files) }),
+        );
         notifyTarget = isOwner ? ticket.admin : ticket.requester;
         notifyTitle = "Serah Terima Cetak Selesai";
         notifyMessage = `BAST "${ticket.judul}" dikonfirmasi oleh ${actorName}${rating ? ` dengan rating ${rating}/5` : ""}.`;
         systemChat = `[SYSTEM] BAST dikonfirmasi oleh ${actorName}${referensi ? ` (No. ${referensi})` : ""}. Permintaan SELESAI.`;
+        break;
+      }
+
+      case "pindah_tahap_cetak": {
+        const tujuan = body.tujuan;
+        if (!isTujuanPindah(tujuan)) {
+          return NextResponse.json({ error: "Tahap tujuan tidak valid" }, { status: 400 });
+        }
+        const efek = ringkasPindah(ticket.status, cetak, tujuan);
+        if (efek.dari === tujuan) {
+          return NextResponse.json({ error: "Tiket sudah berada di tahap tersebut" }, { status: 409 });
+        }
+        const statusBaru = statusUntukTujuan(tujuan);
+        if (statusBaru !== normalizeStatus(ticket.status)) updates.status = statusBaru;
+        updates.cetak = pindahkanTahap(cetak, tujuan, () => catatTahap());
+
+        const label = labelPosisi(tujuan);
+        notifyTarget = ticket.requester;
+        if (tujuan === "review_design") {
+          notifyTitle = "Desain Siap Direview Sebelum Cetak";
+          notifyMessage = `"${ticket.judul}" dikembalikan ke Review Design oleh ${actorName}. Silakan cek & setujui untuk dicetak.`;
+        } else if (tujuan === "bast") {
+          notifyTitle = "Hasil Cetak Siap Diserahterimakan";
+          notifyMessage = `Hasil cetak "${ticket.judul}" sudah diterima tim Design. Silakan konfirmasi BAST.`;
+        } else {
+          notifyTitle = "Tahapan Cetak Diperbarui";
+          notifyMessage = `"${ticket.judul}" ${efek.arah === "maju" ? "dilanjutkan" : "dikembalikan"} ke tahap ${label} oleh ${actorName}${note ? `: ${note}` : "."}`;
+        }
+        const detail = [
+          efek.dilewati.length ? `dilewati: ${efek.dilewati.map((t) => t.label).join(", ")}` : "",
+          efek.dibatalkan.length ? `dibuka ulang: ${efek.dibatalkan.map((t) => t.label).join(", ")}` : "",
+        ]
+          .filter(Boolean)
+          .join("; ");
+        systemChat = `[SYSTEM] ${actorName} ${efek.arah === "maju" ? "melanjutkan" : "mengembalikan"} tahapan dari ${labelPosisi(efek.dari)} ke ${label}${detail ? ` (${detail})` : ""}${note ? `. Catatan: "${note}"` : "."}`;
+        break;
+      }
+
+      case "ubah_tahap_cetak": {
+        const key = body.tahap as keyof typeof META_TAHAP;
+        const meta = META_TAHAP[key];
+        const rec = cetak.tahap?.[key];
+        if (!meta || meta.pelaku !== "pic" || !rec) {
+          return NextResponse.json({ error: "Tahap ini tidak bisa diubah" }, { status: 400 });
+        }
+        const referensi = typeof body.referensi === "string" ? body.referensi.trim() : "";
+        const files = bersihkanFiles(body.files);
+        delete updates.last_status_note;
+        updates.cetak = {
+          ...cetak,
+          tahap: {
+            ...cetak.tahap,
+            [key]: {
+              ...rec,
+              referensi: referensi || null,
+              catatan: note || null,
+              files,
+              dilewati: !!rec.dilewati && !referensi && !note && files.length === 0,
+              diubah_at: new Date().toISOString(),
+              diubah_oleh: actorName,
+            },
+          },
+        };
+        systemChat = `[SYSTEM] ${actorName} memperbarui data tahap ${meta.label}${referensi && meta.referensiLabel ? ` — ${meta.referensiLabel}: ${referensi}` : ""}.`;
         break;
       }
 
