@@ -1,6 +1,7 @@
 "use client";
 
 import { Combobox, ComboboxData } from "@/components/combobox";
+import { ambilOpsi, denganNilaiSaatIni, OPSI_LAINNYA } from "@/lib/opsi-permintaan";
 import { Content } from "@/components/content";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -22,52 +23,6 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
-
-const dataDepartemen: ComboboxData = [
-  { label: "General Affair", value: "General Affair" },
-  { label: "Marketing", value: "Marketing" },
-  { label: "Manufacture", value: "Manufacture" },
-  { label: "HR", value: "HR" },
-  { label: "HSE", value: "HSE" },
-  { label: "IT", value: "IT" },
-  { label: "Finance", value: "Finance" },
-  { label: "SCM", value: "SCM" },
-  { label: "Warehouse", value: "Warehouse" },
-  { label: "Service", value: "Service" },
-  { label: "General Manager", value: "General Manager" },
-  { label: "Executive Manager", value: "Executive Manager" },
-  { label: "Boards of Director", value: "Boards of Director" },
-];
-
-const dataProject: ComboboxData = [
-  { label: "Design Poster", value: "Design Poster" },
-  { label: "Design Compro", value: "Design Compro" },
-  { label: "Design Sertifikat", value: "Design Sertifikat" },
-  { label: "Design Flyer", value: "Design Flyer" },
-  { label: "Design Brosur", value: "Design Brosur" },
-  { label: "Design Banner", value: "Design Banner" },
-  { label: "Design Kemasan", value: "Design Kemasan" },
-  { label: "Design Catalog", value: "Design Catalog" },
-  { label: "Design Mini Catalog", value: "Design Mini Catalog" },
-  { label: "Design File Presentasi", value: "Design File Presentasi" },
-  { label: "Design Label", value: "Design Label" },
-  { label: "Design Stiker", value: "Design Stiker" },
-  { label: "Design Kartu Nama", value: "Design Kartu Nama" },
-  { label: "Design Buku", value: "Design Buku" },
-  { label: "Design Tagging", value: "Design Tagging" },
-  { label: "Design Template", value: "Design Template" },
-  { label: "Design Seragam", value: "Design Seragam" },
-  { label: "Photo Event", value: "Photo Event" },
-  { label: "Photo Editing", value: "Photo Editing" },
-  { label: "Photo Product", value: "Photo Product" },
-  { label: "Photo Instalasi", value: "Photo Instalasi" },
-  { label: "Video Event", value: "Video Event" },
-  { label: "Video Product", value: "Video Product" },
-  { label: "Video Instlasi", value: "Video Instlasi" },
-  { label: "Video Editing", value: "Video Editing" },
-  { label: "Cetak (desain + proses cetak sampai BAST)", value: "Cetak" },
-  { label: "Lainnya...", value: "Lainnya" },
-];
 
 const statusOptions = [
   { label: "TO DO", value: "TO DO" },
@@ -114,6 +69,8 @@ export default function EditPermintaanDesainPage() {
   const [dueDate, setDueDate] = useState("");
   const [status, setStatus] = useState("TO DO");
   const [admin, setAdmin] = useState("none");
+  const [dataProject, setDataProject] = useState<ComboboxData>([]);
+  const [dataDepartemen, setDataDepartemen] = useState<ComboboxData>([]);
 
   useEffect(() => {
     async function init() {
@@ -158,11 +115,20 @@ export default function EditPermintaanDesainPage() {
             : "",
         );
 
-        const projectValues = dataProject.map((p) => p.value);
-        if (item.project && projectValues.includes(item.project)) {
+        // Opsi dari Konfigurasi Sistem. Proyek yang tidak ada di daftar aktif tampil
+        // sebagai "Lainnya" + teks aslinya; departemen lama tetap ditampilkan apa adanya.
+        const [opsiProyek, opsiDepartemen] = await Promise.all([
+          ambilOpsi("jenis_proyek"),
+          ambilOpsi("departemen"),
+        ]);
+        setDataProject(opsiProyek);
+        setDataDepartemen(denganNilaiSaatIni(opsiDepartemen, item.departemen));
+
+        const projectValues = opsiProyek.map((p) => p.value);
+        if (item.project && item.project !== OPSI_LAINNYA.value && projectValues.includes(item.project)) {
           setSelectedProject(item.project);
         } else if (item.project) {
-          setSelectedProject("Lainnya");
+          setSelectedProject(OPSI_LAINNYA.value);
           setCustomProject(item.project);
         }
 

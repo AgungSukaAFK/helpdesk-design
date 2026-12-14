@@ -2,7 +2,8 @@
 
 "use client";
 
-import { Combobox, ComboboxData } from "@/components/combobox";
+import { Combobox } from "@/components/combobox";
+import { useOpsiPermintaan } from "@/lib/opsi-permintaan";
 import { Content } from "@/components/content";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -38,52 +39,9 @@ interface File {
   name: string;
 }
 
-// Data Departemen (tidak berubah)
-const dataDepartemen: ComboboxData = [
-  { label: "General Affair", value: "General Affair" },
-  { label: "Marketing", value: "Marketing" },
-  { label: "Manufacture", value: "Manufacture" },
-  { label: "HR", value: "HR" },
-  { label: "HSE", value: "HSE" },
-  { label: "K3", value: "K3" },
-  { label: "IT", value: "IT" },
-  { label: "Finance", value: "Finance" },
-  { label: "Logistik", value: "Logistik" },
-  { label: "Purchasing", value: "Purchasing" },
-  { label: "Warehouse", value: "Warehouse" },
-  { label: "Service", value: "Service" },
-  { label: "General Manager", value: "General Manager" },
-  { label: "Executive Manager", value: "Executive Manager" },
-  { label: "Boards of Director", value: "Boards of Director" },
-];
-
-// REVISI: Menambahkan data untuk dropdown project
-const dataProject: ComboboxData = [
-  { label: "Design Poster", value: "Design Poster" },
-  { label: "Design Sertifikat", value: "Design Sertifikat" },
-  { label: "Design Flyer", value: "Design Flyer" },
-  { label: "Design Brosur", value: "Design Brosur" },
-  { label: "Design Kemasan", value: "Design Kemasan" },
-  { label: "Design Catalog", value: "Design Catalog" },
-  { label: "Design Mini Catalog", value: "Design Mini Catalog" },
-  { label: "Design File Presentasi", value: "Design File Presentasi" },
-  { label: "Design Label", value: "Design Label" },
-  { label: "Design Stiker", value: "Design Stiker" },
-  { label: "Design Kartu Nama", value: "Design Kartu Nama" },
-  { label: "Design Buku", value: "Design Buku" },
-  { label: "Design Template", value: "Design Template" },
-  { label: "Photo Editing", value: "Photo Editing" },
-  { label: "Photo Product", value: "Photo Product" },
-  { label: "Photo Instalasi", value: "Photo Instalasi" },
-  { label: "Video Event", value: "Video Event" },
-  { label: "Video Product", value: "Video Product" },
-  { label: "Video Instlasi", value: "Video Instlasi" },
-  { label: "Video Editing", value: "Video Editing" },
-  { label: "Cetak (desain + proses cetak sampai BAST)", value: "Cetak" },
-  { label: "Lainnya...", value: "Lainnya" },
-];
-
 export default function BuatPermintaanDesainPage() {
+  const { opsi: dataProject } = useOpsiPermintaan("jenis_proyek");
+  const { opsi: dataDepartemen } = useOpsiPermintaan("departemen");
   const [loading, setLoading] = useState<boolean>(false);
   const [selectedDepartemen, setSelectedDepartemen] = useState<string>("");
   const [alertMessage, setAlertMessage] = useState<string>("");

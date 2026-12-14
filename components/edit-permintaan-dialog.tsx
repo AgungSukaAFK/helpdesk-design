@@ -23,6 +23,7 @@ import {
 import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { gantiTanggalDeadline } from "@/lib/permintaan-workflow";
+import { denganNilaiSaatIni, OPSI_LAINNYA, useOpsiPermintaan } from "@/lib/opsi-permintaan";
 
 export interface EditPermintaanItem {
   id: string;
@@ -42,47 +43,6 @@ interface EditPermintaanDialogProps {
   item: EditPermintaanItem | null;
   onSuccess: () => void;
 }
-
-const PROJECT_OPTIONS = [
-  "Design Poster",
-  "Design Sertifikat",
-  "Design Flyer",
-  "Design Brosur",
-  "Design Kemasan",
-  "Design Catalog",
-  "Design Mini Catalog",
-  "Design File Presentasi",
-  "Design Label",
-  "Design Stiker",
-  "Design Kartu Nama",
-  "Design Buku",
-  "Design Template",
-  "Photo Editing",
-  "Photo Product",
-  "Photo Instalasi",
-  "Video Event",
-  "Video Product",
-  "Video Instlasi",
-  "Video Editing",
-  "Cetak",
-  "Lainnya",
-];
-
-const DEPARTEMEN_OPTIONS = [
-  "Manufacture",
-  "HR",
-  "HSE",
-  "IT",
-  "Finance",
-  "SCM",
-  "Warehouse",
-  "Service",
-  "General Manager",
-  "Executive Manager",
-  "Boards of Director",
-  "Marketing",
-  "Lainnya",
-];
 
 const DESIGNER_OPTIONS = [
   { id: "bcfdf89c-d1e2-4602-80aa-005a1beb1d3c", name: "Paulus Sianipar" },
@@ -106,6 +66,9 @@ export function EditPermintaanDialog({
   const [deskripsi, setDeskripsi] = useState("");
   const [customProject, setCustomProject] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const { opsi: opsiProyek } = useOpsiPermintaan("jenis_proyek");
+  const { opsi: opsiDepartemen } = useOpsiPermintaan("departemen");
+  const pilihanDepartemen = denganNilaiSaatIni(opsiDepartemen, departemen);
 
   useEffect(() => {
     if (item) {
@@ -113,11 +76,11 @@ export function EditPermintaanDialog({
 
       // Setup Project
       if (item.project) {
-        if (PROJECT_OPTIONS.includes(item.project)) {
+        if (item.project !== OPSI_LAINNYA.value && opsiProyek.some((o) => o.value === item.project)) {
           setProject(item.project);
           setCustomProject("");
         } else {
-          setProject("Lainnya");
+          setProject(OPSI_LAINNYA.value);
           setCustomProject(item.project);
         }
       } else {
@@ -153,7 +116,7 @@ export function EditPermintaanDialog({
       // Setup Deskripsi
       setDeskripsi(item.deskripsi || "");
     }
-  }, [item, open]);
+  }, [item, open, opsiProyek]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,9 +201,9 @@ export function EditPermintaanDialog({
                   <SelectValue placeholder="Pilih Jenis Proyek" />
                 </SelectTrigger>
                 <SelectContent className="max-h-56">
-                  {PROJECT_OPTIONS.map((opt) => (
-                    <SelectItem key={opt} value={opt}>
-                      {opt}
+                  {opsiProyek.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -265,9 +228,9 @@ export function EditPermintaanDialog({
                   <SelectValue placeholder="Pilih Departemen" />
                 </SelectTrigger>
                 <SelectContent className="max-h-56">
-                  {DEPARTEMEN_OPTIONS.map((dept) => (
-                    <SelectItem key={dept} value={dept}>
-                      {dept}
+                  {pilihanDepartemen.map((dept) => (
+                    <SelectItem key={dept.value} value={dept.value}>
+                      {dept.label}
                     </SelectItem>
                   ))}
                 </SelectContent>

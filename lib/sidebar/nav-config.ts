@@ -18,6 +18,7 @@ import {
   MessageSquareDot,
   Newspaper,
   PackageCheck,
+  Settings2,
   ShieldCheck,
   Target,
   UserCheck,
@@ -91,7 +92,10 @@ export function buildNavGroups(role?: string | null): NavGroup[] {
     },
     {
       label: "Administrasi",
-      items: [{ title: "User Management", url: "/user-management", icon: Bot, visible: isAdmin }],
+      items: [
+        { title: "User Management", url: "/user-management", icon: Bot, visible: isAdmin },
+        { title: "Konfigurasi Sistem", url: "/konfigurasi-sistem", icon: Settings2, visible: isAdmin },
+      ],
     },
     {
       label: "Bantuan",

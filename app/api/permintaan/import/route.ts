@@ -19,7 +19,7 @@ function classifyProject(title: string, desc: string): string {
   if (text.includes("stiker") || text.includes("sticker")) return "Design Stiker";
   if (text.includes("label") || text.includes("tag")) return "Design Label";
   if (text.includes("video product") || text.includes("video produk")) return "Video Product";
-  if (text.includes("video instalasi") || text.includes("video pasang")) return "Video Instlasi";
+  if (text.includes("video instalasi") || text.includes("video pasang")) return "Video Instalasi";
   if (text.includes("video") || text.includes("vidio") || text.includes("reel") || text.includes("animasi") || text.includes("motion") || text.includes("shooting") || text.includes("tiktok")) return "Video Event";
   if (text.includes("photo product") || text.includes("foto produk")) return "Photo Product";
   if (text.includes("photo instalasi") || text.includes("foto instalasi")) return "Photo Instalasi";

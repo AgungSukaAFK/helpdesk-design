@@ -20,6 +20,7 @@ export const MENU_KEYWORDS: Record<string, string[]> = {
   "/rekap-bulanan": ["laporan bulanan", "report", "rekap", "excel"],
   "/artikel-admin": ["blog", "berita", "tulisan", "knowledge base", "panduan"],
   "/user-management": ["pengguna", "akun", "role", "hak akses"],
+  "/konfigurasi-sistem": ["pengaturan", "setting", "config", "jenis proyek", "departemen", "dropdown", "master data"],
   "/dokumentasi": ["docs", "bantuan", "help", "cara pakai", "tutorial"],
   "/tentang-app": ["about", "versi", "informasi aplikasi"],
 };
