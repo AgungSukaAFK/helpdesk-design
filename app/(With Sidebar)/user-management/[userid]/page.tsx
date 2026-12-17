@@ -27,6 +27,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { LisensiUserCard } from "@/components/asset-software/lisensi-user";
 import { ProfileOrgFields } from "@/components/profile-org-fields";
 import { ROLE_OPTIONS, type ProfilOrganisasi } from "@/lib/profile-options";
 
@@ -167,118 +168,121 @@ export default function EditUserPage({
     : user.email.slice(0, 2).toUpperCase();
 
   return (
-    <Content size="md">
-      <div className="space-y-6">
-        {/* TOP BAR */}
-        <div className="flex items-center justify-between">
-          <Button variant="ghost" size="sm" asChild className="gap-1.5 -ml-2 text-muted-foreground hover:text-foreground">
-            <Link href="/user-management">
-              <ArrowLeft className="h-4 w-4" />
-              Kembali ke Daftar
-            </Link>
-          </Button>
+    <>
+      <Content size="md">
+        <div className="space-y-6">
+          {/* TOP BAR */}
+          <div className="flex items-center justify-between">
+            <Button variant="ghost" size="sm" asChild className="gap-1.5 -ml-2 text-muted-foreground hover:text-foreground">
+              <Link href="/user-management">
+                <ArrowLeft className="h-4 w-4" />
+                Kembali ke Daftar
+              </Link>
+            </Button>
 
-          <Badge variant={role === "admin" ? "default" : "outline"} className="gap-1">
-            {role === "admin" ? <ShieldCheck className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
-            {role === "admin" ? "Admin" : role === "designer" ? "Designer" : "User"}
-          </Badge>
-        </div>
+            <Badge variant={role === "admin" ? "default" : "outline"} className="gap-1">
+              {role === "admin" ? <ShieldCheck className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
+              {role === "admin" ? "Admin" : role === "designer" ? "Designer" : "User"}
+            </Badge>
+          </div>
 
-        {/* PROFILE HEADER CARD */}
-        <div className="flex items-center gap-4 p-4 rounded-lg border bg-muted/30">
-          <Avatar className="h-14 w-14 border-2 border-background shadow-sm text-base font-bold">
-            {user.avatar_url && <AvatarImage src={user.avatar_url} alt={name} className="object-cover" />}
-            <AvatarFallback className={role === "admin" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold" : "bg-primary/10 text-primary"}>
-              {initials}
-            </AvatarFallback>
-          </Avatar>
-          <div className="min-w-0 space-y-1">
-            <h2 className="text-lg font-bold text-foreground leading-none truncate">{name || user.email}</h2>
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Mail className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 truncate">{user.email}</span>
+          {/* PROFILE HEADER CARD */}
+          <div className="flex items-center gap-4 p-4 rounded-lg border bg-muted/30">
+            <Avatar className="h-14 w-14 border-2 border-background shadow-sm text-base font-bold">
+              {user.avatar_url && <AvatarImage src={user.avatar_url} alt={name} className="object-cover" />}
+              <AvatarFallback className={role === "admin" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold" : "bg-primary/10 text-primary"}>
+                {initials}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-lg font-bold text-foreground leading-none truncate">{name || user.email}</h2>
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Mail className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{user.email}</span>
+              </div>
+              <p className="text-xs text-muted-foreground font-mono truncate">ID: {user.id}</p>
             </div>
-            <p className="text-xs text-muted-foreground font-mono truncate">ID: {user.id}</p>
           </div>
+
+          {/* EDIT FORM */}
+          <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+            {/* Nama Lengkap */}
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="user-name">
+                Nama <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="user-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Contoh: Paulus Sianipar"
+                required
+              />
+            </div>
+
+            {/* Email (Readonly info) */}
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="user-email">Email</Label>
+              <Input
+                id="user-email"
+                value={user.email}
+                disabled
+                className="bg-muted/50 cursor-not-allowed"
+              />
+            </div>
+
+            {/* Role */}
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="user-role">Role</Label>
+              <Select value={role} onValueChange={setRole}>
+                <SelectTrigger id="user-role" className="w-full">
+                  <SelectValue placeholder="Pilih Role" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ROLE_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Perusahaan, Lokasi, Departemen: sama persis dengan My Profile */}
+            <ProfileOrgFields idPrefix="user" value={org} onChange={setOrg} disabled={saving} triggerClassName="w-full" />
+
+            {/* FOOTER BUTTONS */}
+            <div className="pt-4 flex items-center justify-end gap-3 border-t">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => router.push("/user-management")}
+                disabled={saving}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={saving}
+                className="gap-1.5 bg-primary text-primary-foreground"
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Menyimpan...
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-4 w-4" />
+                    Simpan Perubahan
+                  </>
+                )}
+              </Button>
+            </div>
+          </form>
         </div>
-
-        {/* EDIT FORM */}
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-          {/* Nama Lengkap */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="user-name">
-              Nama <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="user-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Contoh: Paulus Sianipar"
-              required
-            />
-          </div>
-
-          {/* Email (Readonly info) */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="user-email">Email</Label>
-            <Input
-              id="user-email"
-              value={user.email}
-              disabled
-              className="bg-muted/50 cursor-not-allowed"
-            />
-          </div>
-
-          {/* Role */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="user-role">Role</Label>
-            <Select value={role} onValueChange={setRole}>
-              <SelectTrigger id="user-role" className="w-full">
-                <SelectValue placeholder="Pilih Role" />
-              </SelectTrigger>
-              <SelectContent>
-                {ROLE_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Perusahaan, Lokasi, Departemen: sama persis dengan My Profile */}
-          <ProfileOrgFields idPrefix="user" value={org} onChange={setOrg} disabled={saving} triggerClassName="w-full" />
-
-          {/* FOOTER BUTTONS */}
-          <div className="pt-4 flex items-center justify-end gap-3 border-t">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.push("/user-management")}
-              disabled={saving}
-            >
-              Batal
-            </Button>
-            <Button
-              type="submit"
-              disabled={saving}
-              className="gap-1.5 bg-primary text-primary-foreground"
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Menyimpan...
-                </>
-              ) : (
-                <>
-                  <Save className="h-4 w-4" />
-                  Simpan Perubahan
-                </>
-              )}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </Content>
+      </Content>
+      <LisensiUserCard userId={user.id} nama={name || user.email} />
+    </>
   );
 }

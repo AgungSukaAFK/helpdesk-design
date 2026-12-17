@@ -2,6 +2,7 @@
 // jadi menu yang muncul di search selalu sama dengan menu yang boleh dibuka user.
 // Aturan role harus sejalan dengan pengecekan route di app/(With Sidebar)/layout.tsx.
 import {
+  AppWindow,
   BarChart3,
   Bell,
   BookOpen,
@@ -94,6 +95,7 @@ export function buildNavGroups(role?: string | null): NavGroup[] {
       label: "Administrasi",
       items: [
         { title: "User Management", url: "/user-management", icon: Bot, visible: isAdmin },
+        { title: "Asset Software", url: "/asset-software", icon: AppWindow, visible: isAdmin },
         { title: "Konfigurasi Sistem", url: "/konfigurasi-sistem", icon: Settings2, visible: isAdmin },
       ],
     },

@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source:
-          "/(dashboard|protected|permintaan-desain|permintaan-desain-admin|artikel-admin|user-management|profile|notifikasi|bast|dokumen-desain|rekap-bulanan|program-kerja|qcc|kpi|timeline|attendance|daily-activity|riwayat|riwayat-pengerjaan|feedback|dokumentasi|tentang-app|safety-toolbox-meeting-hse|api)/:path*",
+          "/(dashboard|protected|permintaan-desain|permintaan-desain-admin|artikel-admin|user-management|asset-software|profile|notifikasi|bast|dokumen-desain|rekap-bulanan|program-kerja|qcc|kpi|timeline|attendance|daily-activity|riwayat|riwayat-pengerjaan|feedback|dokumentasi|tentang-app|safety-toolbox-meeting-hse|api)/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
     ];

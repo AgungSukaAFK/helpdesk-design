@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { PeringatanLisensiUser } from "@/components/asset-software/lisensi-user";
 import { Content } from "@/components/content";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -626,6 +627,7 @@ export default function UserManagementPage() {
               )}
             </DialogDescription>
           </DialogHeader>
+          {usersToDelete.length > 0 && <PeringatanLisensiUser userIds={usersToDelete.map((u) => u.id)} />}
           <DialogFooter className="gap-2 sm:gap-0 pt-4">
             <Button
               variant="outline"

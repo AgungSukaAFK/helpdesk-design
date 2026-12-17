@@ -54,6 +54,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { exportRekapExcel } from "@/lib/rekap-bulanan";
+import { ReminderLisensi } from "@/components/asset-software/reminder-lisensi";
 import { ExportDashboardDialog } from "@/components/export-dashboard-dialog";
 import { getAttendanceSeedForPeriod } from "@/lib/attendance-seed";
 import { getSafetyToolboxMeetingHseSeedForPeriod } from "@/lib/safety-toolbox-meeting-hse-seed";
@@ -633,6 +634,8 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
+
+      {role === "admin" && <ReminderLisensi />}
 
       {/* ========================================================================= */}
       {/* SECTION: DUA CHART UTAMA (Area Chart Kiri & Bar Chart Kanan)             */}

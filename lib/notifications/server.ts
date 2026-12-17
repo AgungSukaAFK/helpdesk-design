@@ -20,19 +20,20 @@ if (pushConfigured) {
  * Simpan notifikasi in-app lalu kirim Web Push ke semua device penerima.
  * `admin` harus client service role (insert notifications & baca semua
  * push_subscriptions bypass RLS). Penerima = actor dilewati.
+ * Mengembalikan false bila notifikasi in-app gagal disimpan.
  */
 export async function createNotifications(
   admin: SupabaseClient,
   rows: NotificationRow[],
   options: { actorId?: string } = {},
-) {
+): Promise<boolean> {
   const seen = new Set<string>();
   const filtered = rows.filter((row) => {
     if (!row.user_id || row.user_id === options.actorId || seen.has(row.user_id)) return false;
     seen.add(row.user_id);
     return true;
   });
-  if (filtered.length === 0) return;
+  if (filtered.length === 0) return true;
 
   const { error } = await admin.from("notifications").insert(
     filtered.map((row) => ({
@@ -44,7 +45,7 @@ export async function createNotifications(
   );
   if (error) {
     console.error("[Notification] Insert failed:", error.message);
-    return;
+    return false;
   }
 
   try {
@@ -52,6 +53,7 @@ export async function createNotifications(
   } catch (err) {
     console.error("[Notification] Push channel failed:", err);
   }
+  return true;
 }
 
 async function sendPush(admin: SupabaseClient, rows: NotificationRow[]) {
