@@ -16,6 +16,7 @@ import { FormEvent, useState } from "react";
 import { toast } from "sonner";
 import { Paperclip, Trash2 } from "lucide-react";
 import { FileDropzone } from "@/components/file-drop";
+import { unggahFiles } from "@/lib/permintaan-files";
 import {
   Table,
   TableBody,
@@ -73,37 +74,15 @@ export default function BuatPermintaanDesainPage() {
     setIsUploading(true);
     const toastId = toast.loading(`Mengunggah ${files.length} file...`);
 
-    const uploadPromises = Array.from(files).map(async (file) => {
-      const filePath = `design-requests/${Date.now()}_${file.name}`;
-      const { data, error } = await s.storage
-        .from("permintaan")
-        .upload(filePath, file); // Ganti "mr" dengan nama bucket Anda
-      if (error) return { error, file };
-      return { data: { ...data, name: file.name }, error: null };
-    });
-
-    const results = await Promise.all(uploadPromises);
-    const successfulUploads = results
-      .filter((r) => !r.error)
-      .map((r) => ({
-        url: s.storage.from("permintaan").getPublicUrl(r.data!.path).data.publicUrl,
-        name: r.data!.name,
-        path: r.data!.path,
-      }));
-    const failedUploads = results.filter((r) => r.error);
-
-    if (successfulUploads.length > 0) {
-      setUploadedFiles((prev) => [...prev, ...successfulUploads]);
-      toast.success(`${successfulUploads.length} file berhasil diunggah.`, {
+    const { berhasil, gagal } = await unggahFiles(s, files, "design-requests");
+    if (berhasil.length > 0) setUploadedFiles((prev) => [...prev, ...berhasil]);
+    if (gagal.length > 0) {
+      toast.error(`${gagal.length} dari ${files.length} file gagal diunggah.`, {
         id: toastId,
+        description: gagal.join(", "),
       });
-    }
-    if (failedUploads.length > 0) {
-      toast.error(`Gagal mengunggah ${failedUploads.length} file.`, {
-        id: toastId,
-      });
-    } else if (successfulUploads.length === 0) {
-      toast.dismiss(toastId);
+    } else {
+      toast.success(`${berhasil.length} file berhasil diunggah.`, { id: toastId });
     }
     setIsUploading(false);
   };

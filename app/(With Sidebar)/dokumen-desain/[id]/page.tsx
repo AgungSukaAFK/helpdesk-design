@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { LembarDokumen, type TtdLembar } from "@/components/dokumen-desain/lembar-dokumen";
 import { SignatureDialog, type HasilTtd } from "@/components/dokumen-desain/signature-dialog";
+import { PilihUnduh } from "@/components/pilih-unduh";
 import { getCurrentUser } from "@/lib/supabase/current-user";
 import { STATUS_META, normalizeStatus } from "@/lib/permintaan-workflow";
 import {
@@ -356,15 +357,21 @@ export default function DetailDokumenDesainPage({ params }: { params: Promise<{ 
               </div>
               <div>
                 <div className="text-muted-foreground">Hasil desain ({data.hasil_files.length})</div>
-                <ol className="list-decimal space-y-0.5 pl-5">
-                  {data.hasil_files.map((f) => (
-                    <li key={f.url}>
-                      <a href={f.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 break-all font-medium hover:underline">
-                        {f.caption ? `${f.caption} (${f.name})` : f.name} <ExternalLink className="h-3 w-3 shrink-0" />
-                      </a>
-                    </li>
-                  ))}
-                </ol>
+                <PilihUnduh files={data.hasil_files} namaZip={`Hasil Desain ${data.no_dokumen}`}>
+                  {(kotak) => (
+                    <ol className="space-y-1">
+                      {data.hasil_files.map((f, i) => (
+                        <li key={f.url} className="flex items-start gap-2">
+                          {kotak(f, "mt-0.5")}
+                          <span className="text-muted-foreground">{i + 1}.</span>
+                          <a href={f.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 break-all font-medium hover:underline">
+                            {f.caption ? `${f.caption} (${f.name})` : f.name} <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </PilihUnduh>
               </div>
               <div>
                 <div className="text-muted-foreground">Tanggal dokumen</div>

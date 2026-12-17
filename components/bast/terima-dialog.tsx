@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FileDropArea } from "@/components/file-drop";
 import { PadGambar, trimCanvas } from "@/components/dokumen-desain/signature-dialog";
 import { MAKS_BUKTI, MAKS_SCAN_BYTES } from "@/lib/bast";
 
@@ -51,8 +52,8 @@ function PilihBukti({ files, setFiles }: { files: File[]; setFiles: (f: File[]) 
     return () => urls.forEach((u) => URL.revokeObjectURL(u));
   }, [files]);
 
-  const tambah = async (list: FileList | null) => {
-    const pilih = Array.from(list ?? []).filter((f) => f.type.startsWith("image/"));
+  const tambah = async (list: File[]) => {
+    const pilih = list.filter((f) => f.type.startsWith("image/"));
     if (files.length + pilih.length > MAKS_BUKTI) toast.warning(`Maksimal ${MAKS_BUKTI} foto.`);
     try {
       const hasil = await Promise.all(pilih.slice(0, MAKS_BUKTI - files.length).map((f) => kompresFoto(f)));
@@ -63,8 +64,17 @@ function PilihBukti({ files, setFiles }: { files: File[]; setFiles: (f: File[]) 
   };
 
   return (
-    <div className="space-y-2">
+    <FileDropArea
+      onFiles={(list) => void tambah(list)}
+      accept="image/*"
+      disabled={files.length >= MAKS_BUKTI}
+      label="Lepaskan foto bukti"
+      className="space-y-2 rounded-md"
+    >
       <Label>Foto bukti serah terima (opsional)</Label>
+      <p className="text-xs text-muted-foreground">
+        Bisa pilih atau tarik beberapa foto sekaligus, maksimal {MAKS_BUKTI}.
+      </p>
       <div className="flex flex-wrap gap-2">
         {preview.map((u, i) => (
           <div key={u} className="relative h-20 w-20 overflow-hidden rounded-md border">
@@ -87,18 +97,17 @@ function PilihBukti({ files, setFiles }: { files: File[]; setFiles: (f: File[]) 
             <input
               type="file"
               accept="image/*"
-              capture="environment"
               multiple
               className="sr-only"
               onChange={(e) => {
-                void tambah(e.target.files);
+                void tambah(Array.from(e.target.files ?? []));
                 e.target.value = "";
               }}
             />
           </label>
         )}
       </div>
-    </div>
+    </FileDropArea>
   );
 }
 
@@ -221,25 +230,33 @@ export function TerimaDialog({
             <PadGambar key={padKey} onChange={setCanvas} />
           </div>
         ) : (
-          <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed p-4 text-center text-sm text-muted-foreground hover:bg-muted/50">
-            <FileUp className="h-6 w-6" />
-            {scan ? (
-              <span className="break-all font-medium text-foreground">
-                {scan.name} · {(scan.size / 1024 / 1024).toFixed(1)} MB
-              </span>
-            ) : (
-              <span>Klik untuk memilih scan/foto surat (PDF atau gambar, maks. {MAKS_SCAN_BYTES / 1024 / 1024} MB)</span>
-            )}
-            <input
-              type="file"
-              accept="application/pdf,image/*"
-              className="sr-only"
-              onChange={(e) => {
-                void pilihScan(e.target.files?.[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
+          <FileDropArea
+            onFiles={(list) => void pilihScan(list[0])}
+            accept="application/pdf,image/*"
+            multiple={false}
+            label="Lepaskan scan surat"
+            className="rounded-md"
+          >
+            <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed p-4 text-center text-sm text-muted-foreground hover:bg-muted/50">
+              <FileUp className="h-6 w-6" />
+              {scan ? (
+                <span className="break-all font-medium text-foreground">
+                  {scan.name} · {(scan.size / 1024 / 1024).toFixed(1)} MB
+                </span>
+              ) : (
+                <span>Klik atau tarik scan/foto surat ke sini (PDF atau gambar, maks. {MAKS_SCAN_BYTES / 1024 / 1024} MB)</span>
+              )}
+              <input
+                type="file"
+                accept="application/pdf,image/*"
+                className="sr-only"
+                onChange={(e) => {
+                  void pilihScan(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </FileDropArea>
         )}
 
         <PilihBukti files={bukti} setFiles={setBukti} />

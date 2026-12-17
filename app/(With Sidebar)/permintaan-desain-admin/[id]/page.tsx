@@ -32,6 +32,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { PilihUnduh } from "@/components/pilih-unduh";
 import { downloadFile } from "@/lib/permintaan-files";
 
 export interface UserProfile {
@@ -210,13 +211,18 @@ export default function DetailPermintaanPage({
     setIsUploading(true);
     try {
       let updatedFiles = permin.files ?? [];
+      const gagal: string[] = [];
       for (const file of files) {
         const filePath = `${permin.id}/${file.name}`;
         const { error: uploadError } = await s.storage
           .from("hasil-desain")
           .upload(filePath, file, { upsert: true });
 
-        if (uploadError) throw uploadError;
+        // File yang gagal dilewati agar yang sudah terunggah tetap tercatat
+        if (uploadError) {
+          gagal.push(file.name);
+          continue;
+        }
 
         const { data: publicUrlData } = s.storage
           .from("hasil-desain")
@@ -226,6 +232,8 @@ export default function DetailPermintaanPage({
         updatedFiles = [...updatedFiles.filter((f) => f.name !== file.name), fileObject];
       }
 
+      if (gagal.length === files.length) throw new Error(gagal.join(", "));
+
       const { error: updateError } = await s
         .from("permintaan")
         .update({ files: updatedFiles })
@@ -234,7 +242,11 @@ export default function DetailPermintaanPage({
       if (updateError) throw updateError;
 
       setPermin({ ...permin, files: updatedFiles });
-      toast.success(`${files.length} file berhasil diunggah.`);
+      if (gagal.length > 0) {
+        toast.error(`${gagal.length} dari ${files.length} file gagal diunggah.`, { description: gagal.join(", ") });
+      } else {
+        toast.success(`${files.length} file berhasil diunggah.`);
+      }
     } catch (error: any) {
       toast.error("Gagal mengunggah file: " + error.message);
     } finally {
@@ -436,59 +448,65 @@ export default function DetailPermintaanPage({
 
       {permin.files && permin.files.length > 0 && (
         <Content size="sm" title="File Terlampir">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>No</TableHead>
-                <TableHead>Nama File</TableHead>
-                <TableHead className="text-right">Aksi</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {permin.files.map((file, index) => {
-                const isCurrentlyDeleting = isDeleting === file.name;
-                return (
-                  <TableRow key={index}>
-                    <TableCell className="font-medium">{index + 1}</TableCell>
-                    <TableCell>
-                      <a
-                        href={file.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-primary hover:underline"
-                      >
-                        {file.name}
-                      </a>
-                    </TableCell>
-                    <TableCell className="flex justify-end gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleDownloadFile(file)}
-                      >
-                        <Download className="h-4 w-4 mr-2" />
-                        Unduh
-                      </Button>
-                      {permin.admin === userCred?.id && (
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => handleDeleteFile(file)}
-                          disabled={isCurrentlyDeleting}
-                        >
-                          {isCurrentlyDeleting ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-4 w-4" />
-                          )}
-                        </Button>
-                      )}
-                    </TableCell>
+          <PilihUnduh files={permin.files} namaZip={`Lampiran - ${permin.judul}`}>
+            {(kotak) => (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {permin.files.length > 1 && <TableHead className="w-8" />}
+                    <TableHead>No</TableHead>
+                    <TableHead>Nama File</TableHead>
+                    <TableHead className="text-right">Aksi</TableHead>
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                </TableHeader>
+                <TableBody>
+                  {permin.files.map((file, index) => {
+                    const isCurrentlyDeleting = isDeleting === file.name;
+                    return (
+                      <TableRow key={index}>
+                        {permin.files.length > 1 && <TableCell>{kotak(file)}</TableCell>}
+                        <TableCell className="font-medium">{index + 1}</TableCell>
+                        <TableCell>
+                          <a
+                            href={file.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-primary hover:underline"
+                          >
+                            {file.name}
+                          </a>
+                        </TableCell>
+                        <TableCell className="flex justify-end gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleDownloadFile(file)}
+                          >
+                            <Download className="h-4 w-4 mr-2" />
+                            Unduh
+                          </Button>
+                          {permin.admin === userCred?.id && (
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              onClick={() => handleDeleteFile(file)}
+                              disabled={isCurrentlyDeleting}
+                            >
+                              {isCurrentlyDeleting ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-4 w-4" />
+                              )}
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
+          </PilihUnduh>
         </Content>
       )}
 

@@ -118,12 +118,12 @@ function Toolbar({ editor }: { editor: Editor }) {
 
   const handleImageSelect = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
+      const files = Array.from(e.target.files ?? []);
       e.target.value = "";
-      if (!file) return;
+      if (files.length === 0) return;
 
-      const src = await uploadContentImage(file);
-      if (src) editor.chain().focus().setImage({ src }).run();
+      await insertImages(editor.view, files);
+      if (!editor.isDestroyed) editor.commands.focus();
     },
     [editor]
   );
@@ -245,6 +245,7 @@ function Toolbar({ editor }: { editor: Editor }) {
         ref={fileInputRef}
         type="file"
         accept="image/*"
+        multiple
         className="hidden"
         onChange={handleImageSelect}
       />

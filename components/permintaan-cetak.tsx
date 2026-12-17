@@ -33,7 +33,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { FileDropzone } from "@/components/file-drop";
 import { createClient } from "@/lib/supabase/client";
-import { downloadFile } from "@/lib/permintaan-files";
+import { PilihUnduh } from "@/components/pilih-unduh";
+import { downloadFile, unggahFiles } from "@/lib/permintaan-files";
 import { cn } from "@/lib/utils";
 import {
   CHECKLIST_REVIEW_DESIGN,
@@ -346,22 +347,27 @@ export function CetakTracker({
                     <p className="rounded-md bg-muted/60 px-2.5 py-1.5 whitespace-pre-wrap">{rec.catatan}</p>
                   )}
                   {rec.files && rec.files.length > 0 && (
-                    <ul className="flex flex-wrap gap-1.5">
-                      {rec.files.map((f, i) => (
-                        <li key={i}>
-                          <button
-                            type="button"
-                            onClick={() => downloadFile(f)}
-                            className="inline-flex items-center gap-1 rounded border px-2 py-0.5 hover:bg-muted"
-                            title="Unduh"
-                          >
-                            <Paperclip className="h-3 w-3" />
-                            <span className="max-w-40 truncate">{f.name}</span>
-                            <Download className="h-3 w-3 text-muted-foreground" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                    <PilihUnduh files={rec.files} namaZip={`Lampiran ${t.label}`}>
+                      {(kotak) => (
+                        <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
+                          {rec.files!.map((f, i) => (
+                            <li key={i} className="flex items-center gap-1.5">
+                              {kotak(f)}
+                              <button
+                                type="button"
+                                onClick={() => downloadFile(f)}
+                                className="inline-flex items-center gap-1 rounded border px-2 py-0.5 hover:bg-muted"
+                                title="Unduh"
+                              >
+                                <Paperclip className="h-3 w-3" />
+                                <span className="max-w-40 truncate">{f.name}</span>
+                                <Download className="h-3 w-3 text-muted-foreground" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </PilihUnduh>
                   )}
                 </div>
               )}
@@ -552,18 +558,14 @@ function useUploadCetak(permintaanId: string, awal: FileCetak[] = []) {
     const s = createClient();
     setUploading(true);
     const toastId = toast.loading(`Mengunggah ${list.length} file...`);
-    const hasil = await Promise.all(
-      list.map(async (file) => {
-        const path = `${permintaanId}/cetak/${Date.now()}_${file.name}`;
-        const { error } = await s.storage.from("permintaan").upload(path, file);
-        if (error) return null;
-        return { name: file.name, url: s.storage.from("permintaan").getPublicUrl(path).data.publicUrl };
-      }),
-    );
-    const ok = hasil.filter((f): f is FileCetak => f !== null);
-    setFiles((prev) => [...prev, ...ok]);
-    if (ok.length === list.length) toast.success("File terunggah", { id: toastId });
-    else toast.error(`${list.length - ok.length} file gagal diunggah`, { id: toastId });
+    const { berhasil, gagal } = await unggahFiles(s, list, `${permintaanId}/cetak`);
+    setFiles((prev) => [...prev, ...berhasil.map(({ name, url }) => ({ name, url }))]);
+    if (gagal.length === 0) toast.success(`${list.length} file terunggah`, { id: toastId });
+    else
+      toast.error(`${gagal.length} dari ${list.length} file gagal diunggah`, {
+        id: toastId,
+        description: gagal.join(", "),
+      });
     setUploading(false);
   };
 

@@ -85,7 +85,8 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { FileDropArea, FileDropzone } from "@/components/file-drop";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { downloadFile } from "@/lib/permintaan-files";
+import { PilihUnduh } from "@/components/pilih-unduh";
+import { downloadFile, unggahFiles } from "@/lib/permintaan-files";
 import { DokumenTerkait } from "@/components/dokumen-desain/dokumen-terkait";
 import { BastTerkait } from "@/components/bast/bast-terkait";
 import { CetakDialogs, CetakStepper, CetakTracker, type CetakDialogKind } from "@/components/permintaan-cetak";
@@ -460,10 +461,10 @@ export default function DetailPermintaanPage() {
   const handleDeleteFile = async (fileToDelete: FileItem) => {
     if (!data || !window.confirm(`Hapus file ${fileToDelete.name}?`)) return;
 
-    setIsDeleting(fileToDelete.name);
+    setIsDeleting(fileToDelete.url);
     try {
       const updatedFiles = (data.files || []).filter(
-        (f) => f.name !== fileToDelete.name,
+        (f) => f.url !== fileToDelete.url,
       );
       const { error } = await s
         .from("permintaan")
@@ -484,18 +485,10 @@ export default function DetailPermintaanPage() {
     if (files.length === 0 || !data) return;
 
     setIsUploading(true);
-    const toastId = toast.loading("Mengunggah file...");
+    const toastId = toast.loading(`Mengunggah ${files.length} file...`);
 
-    const results = await Promise.all(
-      Array.from(files).map(async (file) => {
-        const filePath = `${id}/${Date.now()}_${file.name}`;
-        const { error } = await s.storage.from("permintaan").upload(filePath, file);
-        if (error) return null;
-        const { data: urlData } = s.storage.from("permintaan").getPublicUrl(filePath);
-        return { name: file.name, url: urlData.publicUrl };
-      }),
-    );
-    const successfulUploads = results.filter((r): r is FileItem => r !== null);
+    const { berhasil, gagal } = await unggahFiles(s, files, id);
+    const successfulUploads: FileItem[] = berhasil.map(({ name, url }) => ({ name, url }));
 
     if (successfulUploads.length > 0) {
       const newFilesList = [...(data.files || []), ...successfulUploads];
@@ -507,7 +500,14 @@ export default function DetailPermintaanPage() {
       if (dbError) {
         toast.error("Gagal simpan ke database", { id: toastId });
       } else {
-        toast.success("File berhasil diunggah", { id: toastId });
+        if (gagal.length > 0) {
+          toast.error(`${gagal.length} dari ${files.length} file gagal diunggah`, {
+            id: toastId,
+            description: gagal.join(", "),
+          });
+        } else {
+          toast.success(`${files.length} file berhasil diunggah`, { id: toastId });
+        }
         setData((prev) => (prev ? { ...prev, files: newFilesList } : null));
       }
     } else {
@@ -1029,40 +1029,45 @@ export default function DetailPermintaanPage() {
               </div>
 
               {fileCount > 0 ? (
-                <ul className="divide-y border rounded-md">
-                  {data.files!.map((f, idx) => (
-                    <li key={idx} className="flex items-center gap-3 px-3 py-2">
-                      <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="flex-1 min-w-0 truncate text-sm" title={f.name}>
-                        {f.name}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => downloadFile(f)}
-                        title="Unduh"
-                      >
-                        <Download className="h-4 w-4" />
-                      </Button>
-                      {canDeleteFile && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-destructive hover:text-destructive"
-                          onClick={() => handleDeleteFile(f)}
-                          disabled={isDeleting === f.name}
-                          title="Hapus"
-                        >
-                          {isDeleting === f.name ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-4 w-4" />
+                <PilihUnduh files={data.files!} namaZip={`Lampiran - ${data.judul}`}>
+                  {(kotak) => (
+                    <ul className="divide-y border rounded-md">
+                      {data.files!.map((f, idx) => (
+                        <li key={idx} className="flex items-center gap-3 px-3 py-2">
+                          {kotak(f)}
+                          <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          <span className="flex-1 min-w-0 truncate text-sm" title={f.name}>
+                            {f.name}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => downloadFile(f)}
+                            title="Unduh"
+                          >
+                            <Download className="h-4 w-4" />
+                          </Button>
+                          {canDeleteFile && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => handleDeleteFile(f)}
+                              disabled={isDeleting === f.url}
+                              title="Hapus"
+                            >
+                              {isDeleting === f.url ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-4 w-4" />
+                              )}
+                            </Button>
                           )}
-                        </Button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </PilihUnduh>
               ) : !canUpload ? (
                 <div className="text-center p-6 border border-dashed rounded-md text-muted-foreground text-sm">
                   Belum ada file.

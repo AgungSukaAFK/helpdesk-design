@@ -37,6 +37,7 @@ import { CetakBast, LembarBast } from "@/components/bast/lembar-bast";
 import { SkalaLembar } from "@/components/bast/skala-lembar";
 import { TerimaDialog } from "@/components/bast/terima-dialog";
 import { SignatureDialog, type HasilTtd } from "@/components/dokumen-desain/signature-dialog";
+import { PilihUnduh } from "@/components/pilih-unduh";
 import { STATUS_META, normalizeStatus } from "@/lib/permintaan-workflow";
 import {
   BAST_STATUS_META,
@@ -107,6 +108,16 @@ const fmtWaktu = (iso?: string | null) =>
   iso
     ? new Date(iso).toLocaleString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
     : "-";
+
+/** Scan + foto bukti sebagai daftar file; ekstensi foto diambil dari path signed URL. */
+function fileBukti(data: BastDetail) {
+  const scan = data.scan_url ? { name: data.scan_nama || "Scan BAST", url: data.scan_url } : null;
+  const foto = data.bukti_urls.map((url, i) => ({
+    name: `Foto bukti ${i + 1}${url.split("?")[0].match(/\.\w+$/)?.[0] ?? ".jpg"}`,
+    url,
+  }));
+  return { scan, foto, semua: scan ? [scan, ...foto] : foto };
+}
 
 export default function DetailBastPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -231,6 +242,8 @@ export default function DetailBastPage({ params }: { params: Promise<{ id: strin
 
   const status = normalizeBastStatus(data.status);
   const lembar = data;
+
+  const bukti = fileBukti(data);
 
   return (
     <>
@@ -410,33 +423,45 @@ export default function DetailBastPage({ params }: { params: Promise<{ id: strin
               {(data.scan_url || data.bukti_urls.length > 0) && (
                 <div className="space-y-3 rounded-lg border p-4 text-sm">
                   <h3 className="font-semibold">Bukti Serah Terima</h3>
-                  {data.scan_url && (
-                    <a
-                      href={data.scan_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-2 rounded-md border p-2 hover:bg-muted/50"
-                    >
-                      {data.scan_pdf ? (
-                        <FileText className="h-8 w-8 shrink-0 text-rose-500" />
-                      ) : (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={data.scan_url} alt="Scan BAST" className="h-12 w-12 shrink-0 rounded object-cover" />
-                      )}
-                      <span className="min-w-0 flex-1 truncate font-medium">{data.scan_nama || "Scan BAST"}</span>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                    </a>
-                  )}
-                  {data.bukti_urls.length > 0 && (
-                    <div className="grid grid-cols-3 gap-2">
-                      {data.bukti_urls.map((u, i) => (
-                        <a key={u} href={u} target="_blank" rel="noopener noreferrer" className="aspect-square overflow-hidden rounded-md border">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={u} alt={`Foto bukti ${i + 1}`} className="h-full w-full object-cover" />
-                        </a>
-                      ))}
-                    </div>
-                  )}
+                  <PilihUnduh files={bukti.semua} namaZip={`Bukti BAST ${data.no_dokumen}`} className="space-y-3">
+                    {(kotak) => (
+                      <>
+                        {data.scan_url && (
+                          <div className="flex items-center gap-2">
+                            {kotak(bukti.scan!)}
+                            <a
+                              href={data.scan_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex min-w-0 flex-1 items-center gap-2 rounded-md border p-2 hover:bg-muted/50"
+                            >
+                              {data.scan_pdf ? (
+                                <FileText className="h-8 w-8 shrink-0 text-rose-500" />
+                              ) : (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={data.scan_url} alt="Scan BAST" className="h-12 w-12 shrink-0 rounded object-cover" />
+                              )}
+                              <span className="min-w-0 flex-1 truncate font-medium">{data.scan_nama || "Scan BAST"}</span>
+                              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                            </a>
+                          </div>
+                        )}
+                        {bukti.foto.length > 0 && (
+                          <div className="grid grid-cols-3 gap-2">
+                            {bukti.foto.map((f, i) => (
+                              <div key={f.url} className="relative">
+                                <a href={f.url} target="_blank" rel="noopener noreferrer" className="block aspect-square overflow-hidden rounded-md border">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={f.url} alt={`Foto bukti ${i + 1}`} className="h-full w-full object-cover" />
+                                </a>
+                                {kotak(f, "absolute left-1.5 top-1.5 h-5 w-5 bg-background")}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </PilihUnduh>
                 </div>
               )}
 
